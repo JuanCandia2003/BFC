@@ -1,0 +1,9 @@
+Options -Indexes
+<IfModule mod_rewrite.c>
+RewriteEngine On
+RewriteRule (^|/)\.(env|git)(/|$) - [F,L,NC]
+RewriteRule ^(config|src|includes|mysql)(/|$) - [F,L,NC]
+</IfModule>
+<FilesMatch "^(\.env|.*\.sql)$">
+    Require all denied
+</FilesMatch>

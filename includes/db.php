@@ -1,17 +1,8 @@
 <?php
-// includes/db.php
-
-$host = 'localhost';
-$dbname = 'BFC';
-$username = 'root'; // Ajustar según configuración local
-$password = '';     // Ajustar según configuración local
-
-try {
-    $pdo = new PDO("mysql:host=$host;dbname=$dbname;charset=utf8mb4", $username, $password);
-    // Configurar el modo de error de PDO para que lance excepciones
-    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-    $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
-} catch (PDOException $e) {
-    die("Error de conexión a la base de datos: " . $e->getMessage());
-}
-?>
+require_once __DIR__ . '/../config/app.php';
+require_once __DIR__ . '/../src/Helpers/Auth.php';
+require_once __DIR__ . '/../src/Helpers/Database.php';
+require_once __DIR__ . '/../src/Helpers/Uploader.php';
+Auth::startSession(SESSION_NAME);
+try { $pdo = Database::getInstance()->getConnection(); $conexion = null; }
+catch (Throwable $e) { error_log($e->getMessage()); http_response_code(503); exit('No se pudo conectar con la base de datos.'); }

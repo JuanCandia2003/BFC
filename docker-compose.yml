@@ -1,0 +1,43 @@
+services:
+  web:
+    image: php:8.2-apache
+    ports:
+      - "8080:80" # Tu proyecto se verá en http://localhost:8080
+    volumes:
+      - ./:/var/www/html/ # Aquí montas el proyecto; .htaccess protege rutas internas
+    environment:
+      DB_HOST: db
+      DB_NAME: ${MYSQL_DATABASE:-BFC}
+      MYSQL_USER: ${MYSQL_USER:?Set MYSQL_USER in .env}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+      APP_ENV: ${APP_ENV:-production}
+    command: bash -c "docker-php-ext-install pdo_mysql && a2enmod rewrite && sed -i 's/AllowOverride None/AllowOverride All/' /etc/apache2/apache2.conf && apache2-foreground"
+    depends_on:
+      - db
+
+  db:
+    image: mysql:8.0
+    ports:
+      - "3307:3306" # MySQL en puerto 3307 (para no chocar con XAMPP)
+    environment:
+      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+      - MYSQL_DATABASE=${MYSQL_DATABASE:-BFC}
+      - MYSQL_USER=${MYSQL_USER:?Set MYSQL_USER in .env}
+      - MYSQL_PASSWORD=${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+    volumes:
+      - db_data:/var/lib/mysql # Tus datos se guardan aunque apagues Docker
+      - ./mysql/bfc.sql:/docker-entrypoint-initdb.d/01-bfc.sql:ro
+
+  phpmyadmin:
+    image: phpmyadmin/phpmyadmin
+    ports:
+      - "8081:80" # phpMyAdmin en http://localhost:8081
+    environment:
+      - PMA_HOST=db
+      - PMA_USER=root
+      - PMA_PASSWORD=${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+    depends_on:
+      - db
+
+volumes:
+  db_data:

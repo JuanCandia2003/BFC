@@ -1,25 +1,38 @@
 <?php
-session_start();
 require 'includes/db.php';
+if ($_SERVER['REQUEST_METHOD'] === 'POST') verify_csrf_or_fail();
 
 // Auth Check
-if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'admin') {
-    header("Location: login.php");
-    exit;
-}
+Auth::requireAdmin();
 
-$view = isset($_GET['view']) ? $_GET['view'] : 'dashboard';
-$message = '';
+$allowedViews = ['dashboard', 'bailarines', 'vestuarios', 'funciones', 'prestamos'];
+$view = isset($_GET['view']) && in_array($_GET['view'], $allowedViews, true) ? $_GET['view'] : 'dashboard';
 
-// Helper function to handle image upload
-function uploadImage($file) {
-    $target_dir = "assets/images/";
-    $target_file = $target_dir . basename($file["name"]);
-    move_uploaded_file($file["tmp_name"], $target_file);
-    return basename($file["name"]);
-}
+// Get pending loans count (used in header badge)
+$stmt = $pdo->query("SELECT COUNT(*) FROM prestamos WHERE estado = 'pendiente'");
+$pending_loans = (int)$stmt->fetchColumn();
 
-// Router Logic
+// Get stats for dashboard
+$stmt = $pdo->query("SELECT COUNT(*) FROM bailarines");
+$total_bailarines = $stmt->fetchColumn();
+
+$stmt = $pdo->query("SELECT COALESCE(SUM(cantidad_total),0) AS total, COALESCE(SUM(cantidad_disponible),0) AS disponible FROM vestuarios");
+$inventory = $stmt->fetch();
+$total_vestuarios = (int)$inventory['total'];
+$available_costumes = (int)$inventory['disponible'];
+$active_loans = (int)$pdo->query("SELECT COUNT(*) FROM prestamos WHERE estado = 'aprobado'")->fetchColumn();
+$past_function_loans = (int)$pdo->query("SELECT COUNT(*) FROM prestamos p JOIN funciones f ON f.id=p.funcion_id WHERE p.estado='aprobado' AND f.fecha < NOW()")->fetchColumn();
+
+// Get recent loans for dashboard
+$recent_loans = $pdo->query("SELECT p.*, b.nombre as bailarin, v.nombre as vestuario
+    FROM prestamos p
+    JOIN bailarines b ON p.bailarin_id = b.id
+    JOIN vestuarios v ON p.vestuario_id = v.id
+    ORDER BY p.fecha_solicitud DESC LIMIT 5")->fetchAll();
+
+// Capture content from includes using output buffering
+ob_start();
+
 switch($view) {
     case 'bailarines':
         require 'includes/admin/bailarines.php';
@@ -33,18 +46,61 @@ switch($view) {
     case 'prestamos':
         require 'includes/admin/prestamos.php';
         break;
-    default:
-        // Dashboard Stats
-        $stmt = $pdo->query("SELECT COUNT(*) FROM bailarines");
-        $total_bailarines = $stmt->fetchColumn();
-        
-        $stmt = $pdo->query("SELECT COUNT(*) FROM vestuarios");
-        $total_vestuarios = $stmt->fetchColumn();
-        
-        $stmt = $pdo->query("SELECT COUNT(*) FROM prestamos WHERE estado = 'pendiente'");
-        $pending_loans = $stmt->fetchColumn();
+    case 'dashboard':
+        ?>
+        <h1>Resumen General</h1>
+
+        <div class="stats-grid">
+            <?php $label='Bailarines'; $value=$total_bailarines; $trend='Miembros registrados'; $icon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m18 0v-2a4 4 0 0 0-3-3.87M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm8-7.87a4 4 0 0 1 0 7.75"/></svg>'; require 'includes/components/kpi_card.php'; ?>
+            <?php $label='Inventario total'; $value=$total_vestuarios; $trend='Prendas registradas'; $icon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="m16 3 5 4-3 4-2-1v11H8V10l-2 1-3-4 5-4 4 2 4-2Z"/></svg>'; require 'includes/components/kpi_card.php'; ?>
+            <?php $label='Disponibles'; $value=$available_costumes; $trend='Unidades listas para préstamo'; $icon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="m5 12 4 4L19 6"/></svg>'; require 'includes/components/kpi_card.php'; ?>
+            <?php $label='Préstamos activos'; $value=$active_loans; $trend='Aprobados pendientes de devolución'; $icon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 7h16M4 12h16M4 17h10"/></svg>'; require 'includes/components/kpi_card.php'; ?>
+            <?php $label='Solicitudes pendientes'; $value=$pending_loans; $trend='Requieren aprobación'; $icon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>'; require 'includes/components/kpi_card.php'; ?>
+            <?php $label='Verificar devolución'; $value=$past_function_loans; $trend='Préstamos de funciones ya realizadas'; $icon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18.2A2 2 0 0 0 3.5 21h17a2 2 0 0 0 1.7-2.8L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>'; require 'includes/components/kpi_card.php'; ?>
+        </div>
+
+        <div class="quick-actions">
+            <a href="?view=bailarines" class="quick-action-btn">
+                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z"></path></svg>
+                Agregar Bailarín
+            </a>
+            <a href="?view=vestuarios" class="quick-action-btn">
+                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"></path></svg>
+                Agregar Vestuario
+            </a>
+            <a href="?view=prestamos" class="quick-action-btn">
+                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"></path></svg>
+                Ver Préstamos
+            </a>
+        </div>
+
+        <?php if (count($recent_loans) > 0): ?>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.5rem;">
+            <div class="recent-list">
+                <h3>Últimos Préstamos</h3>
+                <?php foreach ($recent_loans as $loan): ?>
+                <div class="recent-item">
+                    <div class="recent-item-info">
+                        <span class="recent-item-title"><?php echo htmlspecialchars($loan['vestuario']); ?></span>
+                        <span class="recent-item-subtitle"><?php echo htmlspecialchars($loan['bailarin']); ?></span>
+                    </div>
+                    <?php $status=$loan['estado']; require 'includes/components/badge.php'; ?>
+                </div>
+                <?php endforeach; ?>
+            </div>
+        </div>
+        <?php else: ?>
+        <?php $title='Aún no hay préstamos'; $description='Las solicitudes recientes aparecerán aquí.'; require 'includes/components/empty_state.php'; ?>
+        <?php endif; ?>
+        <?php
         break;
+    default:
+        // Redirect to dashboard if unknown view
+        header("Location: admin.php?view=dashboard");
+        exit;
 }
+
+$content = ob_get_clean();
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -52,311 +108,66 @@ switch($view) {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Panel Admin - BFC</title>
-    <link rel="stylesheet" href="css/style.css?v=<?php echo time(); ?>">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <style>
-        :root {
-            --primary-bg: #f8fafc;
-            --sidebar-bg: #1e293b;
-            --sidebar-text: #e2e8f0;
-            --sidebar-hover: #334155;
-            --accent-color: #3b82f6; /* Blue-500 */
-            --danger-color: #ef4444; /* Red-500 */
-            --success-color: #10b981; /* Emerald-500 */
-            --card-bg: #ffffff;
-            --border-color: #e2e8f0;
-            --text-main: #334155;
-        }
-        body {
-            font-family: 'Inter', sans-serif;
-            background-color: var(--primary-bg);
-            margin: 0;
-            color: var(--text-main);
-        }
-        .admin-layout {
-            display: flex;
-            flex-direction: column; /* Stack header and content */
-            min-height: 100vh;
-            width: 100%;
-        }
-        /* Header/Sidebar Styling */
-        .admin-sidebar {
-            width: 100%; /* Full width */
-            background: var(--sidebar-bg);
-            color: var(--sidebar-text);
-            padding: 1rem 2rem; /* Reduced vertical padding */
-            display: flex;
-            flex-direction: row; /* Horizontal alignment */
-            align-items: center;
-            justify-content: space-between; /* Logo left, Nav right */
-            box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); /* Shadow below */
-            z-index: 20;
-            position: sticky;
-            top: 0;
-        }
-        .admin-sidebar h2 {
-            text-align: left;
-            margin-bottom: 0; /* Remove bottom margin */
-            font-size: 1.25rem;
-            margin-right: 2rem;
-        }
-        .admin-sidebar nav {
-            display: flex;
-            flex-direction: row; /* Horizontal links */
-            gap: 1rem;
-            align-items: center;
-            flex-wrap: wrap; /* Allow wrapping on small screens */
-            transition: all 0.3s ease;
-        }
-        
-        /* Hamburger Menu */
-        .menu-toggle {
-            display: none;
-            flex-direction: column;
-            gap: 5px;
-            background: none;
-            border: none;
-            cursor: pointer;
-            padding: 5px;
-            z-index: 30;
-        }
-        .menu-toggle span {
-            width: 25px;
-            height: 3px;
-            background-color: #fff;
-            border-radius: 2px;
-            transition: 0.3s;
-        }
-
-        @media (max-width: 768px) {
-            .admin-sidebar {
-                padding: 1rem;
-                flex-wrap: wrap;
-            }
-            .menu-toggle {
-                display: flex;
-            }
-            .admin-sidebar nav {
-                display: none; /* Hide by default on mobile */
-                width: 100%;
-                flex-direction: column;
-                padding-top: 1rem;
-                gap: 0.5rem;
-            }
-            .admin-sidebar nav.active {
-                display: flex;
-            }
-            .admin-sidebar a {
-                width: 100%;
-            }
-            .logout-link {
-                margin-left: 0;
-            }
-            .admin-content {
-                padding: 1.5rem;
-            }
-        }
-        .admin-sidebar a {
-            display: flex;
-            align-items: center;
-            padding: 0.5rem 1rem;
-            color: #94a3b8;
-            text-decoration: none;
-            border-radius: 0.5rem;
-            transition: all 0.2s ease;
-            font-weight: 500;
-            font-size: 0.9rem;
-        }
-        .admin-sidebar a:hover {
-            background: var(--sidebar-hover);
-            color: #fff;
-            transform: translateY(-2px); /* Up instead of right */
-        }
-        .admin-sidebar a.active {
-            background: var(--accent-color);
-            color: #fff;
-            box-shadow: 0 4px 6px -1px rgba(59, 130, 246, 0.4);
-        }
-        .logout-link {
-            margin-top: 0 !important; /* Reset auto margin */
-            margin-left: 1rem;
-        }
-
-        /* Content Styling */
-        .admin-content {
-            flex-grow: 1;
-            padding: 2.5rem 3rem;
-            overflow-y: auto;
-            max-width: 1600px; /* Prevent over-stretch on ultra-wide */
-        }
-        
-        h1, h2, h3 {
-            color: #1e293b; /* Slate-800 */
-            margin-top: 0;
-        }
-        h1 { font-size: 2rem; margin-bottom: 2rem; }
-        
-        /* Stats Grid */
-        .stats-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-            gap: 1.5rem;
-            margin-bottom: 3rem;
-        }
-        .stat-card {
-            background: var(--card-bg);
-            padding: 2rem;
-            border-radius: 1rem;
-            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
-            border: 1px solid var(--border-color);
-            transition: transform 0.2s, box-shadow 0.2s;
-        }
-        .stat-card:hover {
-            transform: translateY(-4px);
-            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
-        }
-        .stat-card h3 {
-            font-size: 0.875rem;
-            text-transform: uppercase;
-            letter-spacing: 0.05em;
-            color: #64748b; /* Slate-500 */
-            margin-bottom: 0.5rem;
-        }
-        .stat-card p {
-            font-size: 2.5rem;
-            font-weight: 700;
-            color: #1e293b;
-            margin: 0;
-        }
-
-        /* Tables & Lists */
-        table {
-            width: 100%;
-            border-collapse: separate;
-            border-spacing: 0;
-            background: var(--card-bg);
-            border-radius: 1rem;
-            overflow: hidden;
-            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
-            margin-top: 1.5rem;
-        }
-        thead {
-            background-color: #f1f5f9; /* Slate-100 */
-        }
-        th {
-            padding: 1rem 1.5rem;
-            text-align: left;
-            font-size: 0.75rem;
-            text-transform: uppercase;
-            letter-spacing: 0.05em;
-            color: #64748b;
-            border-bottom: 1px solid var(--border-color);
-        }
-        td {
-            padding: 1rem 1.5rem;
-            border-bottom: 1px solid var(--border-color);
-            color: #334155;
-            vertical-align: middle;
-        }
-        tr:last-child td { border-bottom: none; }
-        tr:hover td { background-color: #f8fafc; }
-
-        /* Buttons */
-        .btn-submit, .action-btn {
-            border: none;
-            cursor: pointer;
-            font-family: inherit;
-            transition: all 0.2s;
-            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
-        }
-        .btn-submit {
-            background-color: var(--accent-color);
-            color: white;
-            padding: 0.75rem 1.5rem;
-            border-radius: 0.5rem;
-            font-weight: 600;
-        }
-        .btn-submit:hover {
-            background-color: #2563eb; /* Blue-600 */
-            transform: translateY(-1px);
-        }
-        .action-btn {
-            padding: 0.5rem 1rem;
-            font-size: 0.875rem;
-            border-radius: 0.375rem;
-            color: white;
-            text-decoration: none;
-            display: inline-flex;
-            align-items: center;
-            gap: 0.25rem;
-            margin-right: 0.5rem;
-        }
-        .action-btn:hover { opacity: 0.9; transform: translateY(-1px); }
-        .btn-edit { background-color: #0ea5e9; /* Sky-500 */ }
-        .btn-delete { background-color: var(--danger-color); }
-
-        /* Alerts */
-        .alert {
-            padding: 1rem;
-            border-radius: 0.5rem;
-            margin-bottom: 2rem;
-            font-weight: 500;
-        }
-    </style>
+    <link rel="stylesheet" href="css/style.css?v=3">
+    <link rel="stylesheet" href="css/dashboard.css?v=3">
 </head>
-<body>
-    <aside class="admin-sidebar">
+<body class="admin-page">
+    <div class="admin-layout">
+        <header class="admin-header">
             <h2>BFC Panel</h2>
-            <button class="menu-toggle" id="menuToggle">
+            <button class="menu-toggle" id="menuToggle" aria-controls="adminNav" aria-expanded="false" aria-label="Abrir navegación">
                 <span></span>
                 <span></span>
                 <span></span>
             </button>
-            <nav id="adminNav">
-                <a href="?view=dashboard" class="<?php echo $view == 'dashboard' ? 'active' : ''; ?>">Dashboard</a>
-                <a href="?view=bailarines" class="<?php echo $view == 'bailarines' ? 'active' : ''; ?>">Bailarines</a>
-                <a href="?view=vestuarios" class="<?php echo $view == 'vestuarios' ? 'active' : ''; ?>">Vestuario</a>
-                <a href="?view=funciones" class="<?php echo $view == 'funciones' ? 'active' : ''; ?>">Funciones</a>
-                <a href="?view=prestamos" class="<?php echo $view == 'prestamos' ? 'active' : ''; ?>">Préstamos</a>
-                <a href="logout.php" class="logout-link">Cerrar Sesión</a>
-            </nav>
-    </aside>
-    <div class="admin-layout">
-        <main class="admin-content">
-            <?php if ($message): ?>
-                <div class="alert"><?php echo $message; ?></div>
-            <?php endif; ?>
-
-            <?php if ($view == 'dashboard'): ?>
-                <h1>Resumen General</h1>
-                <div class="stats-grid">
-                    <div class="stat-card">
-                        <h3>Bailarines Registrados</h3>
-                        <p><?php echo $total_bailarines; ?></p>
-                    </div>
-                    <div class="stat-card">
-                        <h3>Total Vestuarios</h3>
-                        <p><?php echo $total_vestuarios; ?></p>
-                    </div>
-                    <div class="stat-card">
-                        <h3>Solicitudes Pendientes</h3>
-                        <p style="color: var(--accent-color);"><?php echo $pending_loans; ?></p>
-                        <a href="?view=prestamos" style="display: block; margin-top: 1rem; color: var(--accent-color); font-size: 0.875rem; font-weight: 600;">Gestionar Solicitudes &rarr;</a>
-                    </div>
+            <nav id="adminNav" aria-label="Navegación administrativa">
+                <a href="?view=dashboard" class="<?php echo $view == 'dashboard' ? 'active' : ''; ?>">
+                    <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"></path></svg>
+                    Dashboard
+                </a>
+                <a href="?view=bailarines" class="<?php echo $view == 'bailarines' ? 'active' : ''; ?>">
+                    <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"></path></svg>
+                    Bailarines
+                </a>
+                <a href="?view=vestuarios" class="<?php echo $view == 'vestuarios' ? 'active' : ''; ?>">
+                    <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"></path></svg>
+                    Vestuario
+                </a>
+                <a href="?view=funciones" class="<?php echo $view == 'funciones' ? 'active' : ''; ?>">
+                    <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                    Funciones
+                </a>
+                <a href="?view=prestamos" class="nav-badge <?php echo $view == 'prestamos' ? 'active' : ''; ?>" <?php echo $pending_loans > 0 ? 'data-count="'.$pending_loans.'"' : ''; ?>>
+                    <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"></path></svg>
+                    Préstamos
+                </a>
+                <div class="user-section">
+                    <div class="user-avatar">A</div>
+                    <span class="user-name">Admin</span>
                 </div>
-            <?php endif; ?>
-
-            <!-- The included files will render their content here -->
+                <form method="POST" action="logout.php" class="logout-form"><?= csrf_field() ?><button type="submit" class="logout-link">
+                    <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"></path></svg>
+                    Cerrar Sesión
+                </button></form>
+            </nav>
+        </header>
+        <main class="admin-content">
+            <?php foreach (['success','error'] as $flashType): $flashText=flash($flashType); if ($flashText !== null): ?><div class="alert" data-flash data-type="<?= e($flashType) ?>" role="<?= $flashType === 'error' ? 'alert' : 'status' ?>"><?= e($flashText) ?></div><?php endif; endforeach; ?>
+            <?php echo $content; ?>
         </main>
-        
     </div>
+    <div class="toast-container" id="toastContainer"></div>
     <script>
-        const menuToggle = document.getElementById('menuToggle');
-        const adminNav = document.getElementById('adminNav');
 
-        menuToggle.addEventListener('click', () => {
-            adminNav.classList.toggle('active');
-        });
+        function showToast(message, type = 'success') {
+            const container = document.getElementById('toastContainer');
+            const toast = document.createElement('div');
+            toast.className = 'toast toast-' + type;
+            toast.textContent = message;
+            container.appendChild(toast);
+            setTimeout(() => toast.remove(), 3000);
+        }
     </script>
+    <script src="js/main.js" defer></script>
 </body>
 </html>

@@ -1,12 +1,14 @@
 <?php
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') verify_csrf_or_fail();
 // includes/admin/funciones.php
 
 // Handle Delete
-if (isset($_GET['delete'])) {
-    $id = $_GET['delete'];
+if (isset($_POST['delete_id'])) {
+    $id = filter_var($_POST['delete_id'], FILTER_VALIDATE_INT);
+    if (!$id) { http_response_code(400); exit('ID inválido'); }
     $stmt = $pdo->prepare("DELETE FROM funciones WHERE id = ?");
     $stmt->execute([$id]);
-    echo "<script>window.location.href='admin.php?view=funciones';</script>";
+    mutation_response('admin.php?view=funciones', 'Acción completada correctamente');
 }
 
 // Handle Add/Edit
@@ -35,7 +37,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['save_funcion'])) {
         $stmt = $pdo->prepare("INSERT INTO funciones (nombre, fecha, lugar, descripcion) VALUES (?, ?, ?, ?)");
         $stmt->execute([$nombre, $fecha, $lugar, $descripcion]);
     }
-    echo "<script>window.location.href='admin.php?view=funciones';</script>";
+    mutation_response('admin.php?view=funciones', 'Función guardada correctamente');
 }
 
 $stmt = $pdo->query("SELECT * FROM funciones ORDER BY fecha DESC");
@@ -48,15 +50,16 @@ $funciones = $stmt->fetchAll();
 </div>
 
 <!-- Modal -->
-<div id="funcionModal" class="modal <?php echo $edit_mode ? 'active' : ''; ?>">
+<div id="funcionModal" role="dialog" aria-modal="true" aria-labelledby="funcionModalTitle" tabindex="-1" class="modal <?php echo $edit_mode ? 'active' : ''; ?>">
     <div class="modal-content">
         <span class="close-btn">&times;</span>
-        <h3><?php echo $edit_mode ? 'Editar' : 'Agregar'; ?> Función</h3>
+        <h3 id="funcionModalTitle"><?php echo $edit_mode ? 'Editar' : 'Agregar'; ?> Función</h3>
         <form method="POST">
-            <input type="hidden" name="id" value="<?php echo $f_data['id']; ?>">
+            <?= csrf_field() ?>
+            <input type="hidden" name="id" value="<?= (int)$f_data['id'] ?>">
             <div style="display: flex; flex-direction: column; gap: 10px;">
                 <input type="text" name="nombre" placeholder="Nombre del Evento" value="<?php echo htmlspecialchars($f_data['nombre']); ?>" required>
-                <input type="datetime-local" name="fecha" value="<?php echo $f_data['fecha']; ?>" required>
+                <input type="datetime-local" name="fecha" value="<?= e($f_data['fecha']) ?>" required>
                 <input type="text" name="lugar" placeholder="Lugar" value="<?php echo htmlspecialchars($f_data['lugar']); ?>">
                 <textarea name="descripcion" placeholder="Descripción" rows="3"><?php echo htmlspecialchars($f_data['descripcion']); ?></textarea>
             </div>
@@ -95,7 +98,8 @@ $funciones = $stmt->fetchAll();
     }
 </script>
 
-<table>
+<?php $tableSelector='#adminTable'; $searchLabel='Buscar en esta tabla'; require 'includes/components/table_toolbar.php'; ?>
+<table id="adminTable" data-table-enhanced="true">
     <thead>
         <tr>
             <th>Nombre</th>
@@ -110,11 +114,11 @@ $funciones = $stmt->fetchAll();
             <tr>
                 <td><?php echo htmlspecialchars($f['nombre']); ?></td>
                 <td><?php echo date('d/m/Y H:i', strtotime($f['fecha'])); ?></td>
-                <td><?php echo htmlspecialchars($f['lugar']); ?></td>
-                <td><?php echo htmlspecialchars(substr($f['descripcion'], 0, 50)) . '...'; ?></td>
+                <td><?php echo htmlspecialchars($f['lugar'] ?? ''); ?></td>
+                <td><?php echo htmlspecialchars(substr($f['descripcion'] ?? '', 0, 50)) . '...'; ?></td>
                 <td>
-                    <a href="admin.php?view=funciones&edit=<?php echo $f['id']; ?>" class="action-btn btn-edit">Editar</a>
-                    <a href="admin.php?view=funciones&delete=<?php echo $f['id']; ?>" onclick="return confirm('¿Seguro?')" class="action-btn btn-delete">Eliminar</a>
+                    <a href="admin.php?view=funciones&amp;edit=<?= (int)$f['id'] ?>" class="action-btn btn-edit">Editar</a>
+                    <form method="POST" data-confirm="¿Eliminar este registro?" style="display:inline"><?= csrf_field() ?><input type="hidden" name="delete_id" value="<?= (int)$f['id'] ?>"><button class="action-btn btn-delete" type="submit">Eliminar</button></form>
                 </td>
             </tr>
         <?php endforeach; ?>

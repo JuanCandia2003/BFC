@@ -1,10 +1,14 @@
 <?php
+require_once __DIR__ . '/config/app.php';
+require_once __DIR__ . '/src/Helpers/Auth.php';
+Auth::startSession(SESSION_NAME);
+require_cli_or_admin();
 require 'includes/db.php';
 
 echo "<h2>Restableciendo Contraseña de Admin...</h2>";
 
 $usuario = 'admin';
-$password_raw = 'admin123';
+$password_raw = bin2hex(random_bytes(12));
 $password_hash = password_hash($password_raw, PASSWORD_DEFAULT);
 $nombre = 'Administrador Principal';
 
@@ -18,18 +22,20 @@ try {
         // Actualizar contraseña
         $stmt = $pdo->prepare("UPDATE admin SET password = ? WHERE usuario = ?");
         $stmt->execute([$password_hash, $usuario]);
-        echo "✅ Contraseña actualizada correctamente para el usuario: <strong>$usuario</strong><br>";
+        echo 'Contraseña actualizada para el usuario: <strong>' . e($usuario) . '</strong><br>';
     } else {
         // Crear usuario si no existe
         $stmt = $pdo->prepare("INSERT INTO admin (usuario, password, nombre) VALUES (?, ?, ?)");
         $stmt->execute([$usuario, $password_hash, $nombre]);
-        echo "✅ Usuario creado correctamente: <strong>$usuario</strong><br>";
+        echo 'Usuario creado correctamente: <strong>' . e($usuario) . '</strong><br>';
     }
     
-    echo "<br>Nueva Contraseña: <strong>$password_raw</strong><br>";
+    echo '<br>Contraseña temporal (cópiala ahora): <strong>' . e($password_raw) . '</strong><br>';
     echo "<br><a href='login.php'>Ir al Login</a>";
 
 } catch (PDOException $e) {
-    echo "❌ Error de Base de Datos: " . $e->getMessage();
+    error_log($e->getMessage());
+    http_response_code(500);
+    echo 'Ocurrió un error al ejecutar la operación.';
 }
 ?>

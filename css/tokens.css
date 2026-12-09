@@ -1,0 +1,46 @@
+/* Institutional design tokens. Adjust this file to retune the visual identity. */
+:root {
+  color-scheme: light;
+  --brand-900: #1e293b;
+  --brand-800: #334155;
+  --brand-600: #64748b;
+  --accent-hover: #2563eb;
+  --success-color: #10b981;
+  --warning-color: #f59e0b;
+  --danger-color: #ef4444;
+  --info-color: #0ea5e9;
+  --neutral-50: #f8fafc;
+  --neutral-100: #f1f5f9;
+  --neutral-200: #e2e8f0;
+  --neutral-500: #64748b;
+  --neutral-800: #1e293b;
+  --primary-color: var(--brand-900);
+  --primary-hover: #0f172a;
+  --secondary-color: var(--brand-900);
+  --accent-color: #a72b3b;
+  --text-main: #1e293b;
+  --text-muted: #64748b;
+  --light-bg: #f8fafc;
+  --white: #fff;
+  --border-color: #e2e8f0;
+  --font-heading: Georgia, 'Times New Roman', serif;
+  --font-body: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-size-sm: .875rem;
+  --font-size-base: 1rem;
+  --font-size-lg: 1.25rem;
+  --space-1: .25rem; --space-2: .5rem; --space-3: .75rem;
+  --space-4: 1rem; --space-6: 1.5rem; --space-8: 2rem;
+  --radius-sm: .375rem; --radius-md: .75rem; --radius-lg: 1rem;
+  --shadow-md: 0 8px 24px rgb(15 23 42 / .10);
+  --shadow-lg: 0 20px 50px rgb(15 23 42 / .18);
+  --transition: 180ms ease;
+  --badge-pending: #fef3c7; --badge-pending-text: #92400e;
+  --badge-approved: #d1fae5; --badge-approved-text: #065f46;
+  --badge-rejected: #fee2e2; --badge-rejected-text: #991b1b;
+  --badge-returned: #dbeafe; --badge-returned-text: #1e40af;
+  --badge-male: #dbeafe; --badge-male-text: #1e40af;
+  --badge-female: #fce7f3; --badge-female-text: #9d174d;
+  --badge-other: #f3f4f6; --badge-other-text: #374151;
+  --text-color: #334155;
+  --glass-bg: rgb(255 255 255 / .82); --glass-border: rgb(255 255 255 / .2);
+}
