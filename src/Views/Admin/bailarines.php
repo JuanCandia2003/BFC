@@ -172,6 +172,10 @@ $bailarines = $stmt->fetchAll();
                         </td>
                         <td>
                             <div class="actions-cell">
+                                <a
+                                    href="admin.php?view=prestamos&asignar_bailarin=<?= (int)$b['id'] ?>"
+                                    class="btn btn-primary btn-sm"
+                                >Asignar</a>
                                 <button
                                     type="button"
                                     class="btn btn-outline btn-sm"

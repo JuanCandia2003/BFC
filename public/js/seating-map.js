@@ -233,6 +233,23 @@
             '<span>Total: <strong>' + (r.total ?? 0) + '</strong> localidades</span>';
     }
 
+    function safeHexColor(hex, fallback) {
+        const val = String(hex || '').trim();
+        return /^#[0-9A-Fa-f]{3,6}$/.test(val) ? val : (fallback || '#9B1C2E');
+    }
+
+    function hexToRgba(hex, alpha) {
+        let clean = safeHexColor(hex, '#9B1C2E').slice(1);
+        if (clean.length === 3) {
+            clean = clean.split('').map((c) => c + c).join('');
+        }
+        const n = parseInt(clean, 16);
+        const r = (n >> 16) & 255;
+        const g = (n >> 8) & 255;
+        const b = n & 255;
+        return 'rgba(' + r + ', ' + g + ', ' + b + ', ' + alpha + ')';
+    }
+
     function renderGeneralMode(data) {
         if (!el.mapCanvas) return;
         el.mapCanvas.style.minWidth = '0';
@@ -246,11 +263,16 @@
         const html = sectores
             .map((s) => {
                 const isSelected = state.selectedGeneralSectorId === s.id;
+                const color = safeHexColor(s.color_hex, '#9B1C2E');
+                const avail = s.disponibles ?? 0;
                 return (
-                    '<div class="tq-general-card ' + (isSelected ? 'selected' : '') + '" data-general-sector="' + s.id + '">' +
-                    '<h3>' + escapeHtml(s.nombre) + '</h3>' +
+                    '<div class="tq-general-card ' + (isSelected ? 'selected' : '') + '" data-general-sector="' + s.id + '" style="border-top: 3px solid ' + color + '; cursor:pointer;">' +
+                    '<h3 style="display:flex;align-items:center;gap:0.5rem;">' +
+                        '<span class="tq-sector-dot" style="background:' + color + ';"></span>' +
+                        escapeHtml(s.nombre) +
+                    '</h3>' +
                     '<div class="tq-general-price">' + formatBs(s.precio) + '</div>' +
-                    '<div class="tq-section-meta">' + (s.disponibles ?? 0) + ' entradas disponibles</div>' +
+                    '<div class="tq-section-meta">' + avail + ' entradas disponibles</div>' +
                     '<div class="tq-qty-row">' +
                     '<button type="button" class="tq-qty-btn" data-qty-action="dec" data-sector="' + s.id + '" aria-label="Disminuir cantidad">−</button>' +
                     '<span class="tq-qty-val">' + (isSelected ? state.generalQty : 0) + '</span>' +
@@ -263,6 +285,22 @@
 
         el.mapCanvas.innerHTML = '<div class="tq-general-grid">' + html + '</div>';
 
+        el.mapCanvas.querySelectorAll('.tq-general-card').forEach((card) => {
+            card.addEventListener('click', (ev) => {
+                if (ev.target.closest('.tq-qty-btn')) return;
+                const secId = Number(card.dataset.generalSector);
+                if (state.selectedGeneralSectorId !== secId) {
+                    state.selectedGeneralSectorId = secId;
+                    const disp = data.resumen && data.resumen.disponibles !== undefined
+                        ? Number(data.resumen.disponibles)
+                        : MAX_SEATS;
+                    state.generalQty = disp > 0 ? Math.max(1, state.generalQty) : 0;
+                    renderGeneralMode(data);
+                    renderSummary();
+                }
+            });
+        });
+
         el.mapCanvas.querySelectorAll('.tq-qty-btn').forEach((btn) => {
             btn.addEventListener('click', () => {
                 const secId = Number(btn.dataset.sector);
@@ -273,8 +311,10 @@
                 } else {
                     state.generalQty += act === 'inc' ? 1 : -1;
                 }
-                const disp = (data.resumen && data.resumen.disponibles) || MAX_SEATS;
-                const cap = Math.min(MAX_SEATS, disp);
+                const disp = data.resumen && data.resumen.disponibles !== undefined
+                    ? Number(data.resumen.disponibles)
+                    : MAX_SEATS;
+                const cap = Math.max(0, Math.min(MAX_SEATS, disp));
                 if (state.generalQty < 0) state.generalQty = 0;
                 if (state.generalQty > cap) state.generalQty = cap;
                 renderGeneralMode(data);
@@ -335,29 +375,48 @@
             return;
         }
 
-        // Render genérico para otros escenarios
+        // Render genérico para otros escenarios creados desde Admin (respeta orden y color de sector)
         const stage = document.createElement('div');
         stage.className = 'tq-stage';
         stage.innerHTML = 'Escenario<small>' + escapeHtml(data.funcion.escenario.nombre) + '</small>';
         el.mapCanvas.appendChild(stage);
 
-        const plateaBaja = [];
-        const palcoCentral = [];
-        const palcosLaterales = [];
-        const plateaAlta = [];
+        const sectorMetaMap = new Map((data.sectores || []).map((sec) => [sec.id, sec]));
+        const seatsBySector = new Map();
 
         for (const s of butacas) {
-            const nivel = (s.sector_nivel || '').toLowerCase();
-            if (nivel === 'baja') plateaBaja.push(s);
-            else if (nivel === 'palco' && s.bloque !== 'palco') palcoCentral.push(s);
-            else if (nivel === 'palco') palcosLaterales.push(s);
-            else plateaAlta.push(s);
+            const sid = Number(s.sector_id || 0);
+            if (!seatsBySector.has(sid)) {
+                seatsBySector.set(sid, {
+                    nombre: s.sector_nombre || (sectorMetaMap.get(sid)?.nombre) || 'Sector',
+                    color: s.color_hex || (sectorMetaMap.get(sid)?.color_hex) || '#9B1C2E',
+                    nivel: (s.sector_nivel || '').toLowerCase(),
+                    seats: [],
+                });
+            }
+            seatsBySector.get(sid).seats.push(s);
         }
 
-        if (plateaBaja.length) el.mapCanvas.appendChild(buildRowSection('Platea Baja', plateaBaja, true));
-        if (palcoCentral.length) el.mapCanvas.appendChild(buildRowSection('Palco Central', palcoCentral, true));
-        if (palcosLaterales.length) el.mapCanvas.appendChild(buildPalcosSection('Palcos Laterales', palcosLaterales));
-        if (plateaAlta.length) el.mapCanvas.appendChild(buildRowSection('Platea Alta', plateaAlta, true));
+        const orderedSectorIds = [];
+        for (const sec of (data.sectores || [])) {
+            if (seatsBySector.has(sec.id)) orderedSectorIds.push(sec.id);
+        }
+        for (const sid of seatsBySector.keys()) {
+            if (!orderedSectorIds.includes(sid)) orderedSectorIds.push(sid);
+        }
+
+        for (const sid of orderedSectorIds) {
+            const group = seatsBySector.get(sid);
+            if (!group || !group.seats.length) continue;
+            const isLateralPalco = group.nivel === 'palco' && group.seats.every((s) => s.bloque === 'palco');
+            if (isLateralPalco) {
+                const palcoSec = buildPalcosSection(group.nombre, group.seats);
+                palcoSec.style.borderTop = '3px solid ' + safeHexColor(group.color, '#9B1C2E');
+                el.mapCanvas.appendChild(palcoSec);
+            } else {
+                el.mapCanvas.appendChild(buildRowSection(group.nombre, group.seats, true, group.color));
+            }
+        }
 
         applyZoom();
     }
@@ -629,9 +688,24 @@
         return panel;
     }
 
-    function buildRowSection(title, seats, splitBlocks) {
+    function ensureGenericTintStyle() {
+        if (document.getElementById('tq-generic-tint-style')) return;
+        const st = document.createElement('style');
+        st.id = 'tq-generic-tint-style';
+        st.textContent =
+            '.tq-seat.disponible.is-sector-tinted { box-shadow: inset 0 2.5px 0 var(--tq-sec-accent); }' +
+            '.tq-seat.disponible.is-sector-tinted:hover { box-shadow: 0 4px 10px rgba(5, 150, 105, 0.25); }';
+        document.head.appendChild(st);
+    }
+
+    function buildRowSection(title, seats, splitBlocks, accentColor) {
+        ensureGenericTintStyle();
         const sec = document.createElement('section');
         sec.className = 'tq-theater-section';
+
+        const color = safeHexColor(accentColor || (seats[0] && seats[0].color_hex) || '#9B1C2E');
+        sec.style.borderTop = '3px solid ' + color;
+        sec.style.background = 'linear-gradient(180deg, ' + hexToRgba(color, 0.045) + ' 0%, #FFFFFF 52px)';
 
         const prices = Array.from(new Set(seats.map((s) => Number(s.precio))));
         const minP = Math.min(...prices);
@@ -642,26 +716,70 @@
         const head = document.createElement('div');
         head.className = 'tq-section-head';
         head.innerHTML =
-            '<span class="tq-section-name">' + escapeHtml(title) + '</span>' +
+            '<span class="tq-section-name" style="display:inline-flex;align-items:center;gap:0.5rem;">' +
+                '<span class="tq-sector-dot" style="background:' + color + ';width:10px;height:10px;"></span>' +
+                escapeHtml(title) +
+            '</span>' +
             '<span class="tq-section-meta">' + availCount + ' disp. · ' + priceText + '</span>';
         sec.appendChild(head);
 
-        // Agrupar por fila
+        // Agrupar por fila respetando pos_y cuando exista
         const rowsMap = new Map();
         for (const s of seats) {
             if (!rowsMap.has(s.fila)) rowsMap.set(s.fila, []);
             rowsMap.get(s.fila).push(s);
         }
 
-        const sortedRows = Array.from(rowsMap.keys()).sort((a, b) =>
-            a.localeCompare(b, 'es', { numeric: true })
-        );
+        const sortedRows = Array.from(rowsMap.keys()).sort((a, b) => {
+            const minYA = Math.min(...rowsMap.get(a).map((s) => Number(s.pos_y) || 0));
+            const minYB = Math.min(...rowsMap.get(b).map((s) => Number(s.pos_y) || 0));
+            if (minYA > 0 && minYB > 0 && minYA !== minYB) {
+                return minYA - minYB;
+            }
+            return a.localeCompare(b, 'es', { numeric: true });
+        });
+
+        const sortSeats = (arr) =>
+            arr.slice().sort((a, b) => {
+                const pxA = Number(a.pos_x) || 0;
+                const pxB = Number(b.pos_x) || 0;
+                if (pxA > 0 && pxB > 0 && pxA !== pxB) return pxA - pxB;
+                return Number(a.numero) - Number(b.numero);
+            });
+
+        // Calcular anchos máximos por bloque para alinear eje central entre filas
+        let maxIzq = 0;
+        let maxCentro = 0;
+        let maxDer = 0;
+        if (splitBlocks) {
+            for (const fila of sortedRows) {
+                const rs = rowsMap.get(fila);
+                const cIzq = rs.filter((s) => s.bloque === 'izq').length;
+                const cDer = rs.filter((s) => s.bloque === 'der').length;
+                const cCen = rs.filter((s) => s.bloque !== 'izq' && s.bloque !== 'der').length;
+                if (cIzq > maxIzq) maxIzq = cIzq;
+                if (cCen > maxCentro) maxCentro = cCen;
+                if (cDer > maxDer) maxDer = cDer;
+            }
+        }
+
+        const blockWidthPx = (count) => (count > 0 ? count * 26 + (count - 1) * 4 : 0);
+        const activeBlockCols = [];
+        if (splitBlocks) {
+            if (maxIzq > 0) activeBlockCols.push({ key: 'izq', w: blockWidthPx(maxIzq), align: 'flex-end' });
+            if (maxCentro > 0) activeBlockCols.push({ key: 'centro', w: blockWidthPx(maxCentro), align: 'center' });
+            if (maxDer > 0) activeBlockCols.push({ key: 'der', w: blockWidthPx(maxDer), align: 'flex-start' });
+        }
+        const useAlignedGrid = splitBlocks && activeBlockCols.length >= 2;
+        const gridTemplate = useAlignedGrid
+            ? activeBlockCols.map((col) => col.w + 'px').join(' ')
+            : '';
 
         const wrap = document.createElement('div');
         wrap.className = 'tq-rows-wrap';
 
         for (const fila of sortedRows) {
-            const rowSeats = rowsMap.get(fila).sort((a, b) => a.numero - b.numero);
+            const rowSeats = sortSeats(rowsMap.get(fila));
             const rowEl = document.createElement('div');
             rowEl.className = 'tq-seat-row';
 
@@ -673,22 +791,39 @@
             const blocksWrap = document.createElement('div');
             blocksWrap.className = 'tq-row-blocks';
 
-            if (splitBlocks) {
-                const izq = rowSeats.filter((s) => s.bloque === 'izq');
-                const centro = rowSeats.filter((s) => s.bloque !== 'izq' && s.bloque !== 'der');
-                const der = rowSeats.filter((s) => s.bloque === 'der');
+            if (useAlignedGrid) {
+                blocksWrap.style.display = 'grid';
+                blocksWrap.style.gridTemplateColumns = gridTemplate;
+                blocksWrap.style.columnGap = '1.15rem';
+                blocksWrap.style.alignItems = 'center';
 
-                [izq, centro, der].forEach((grp) => {
-                    if (!grp.length) return;
+                const buckets = {
+                    izq: sortSeats(rowSeats.filter((s) => s.bloque === 'izq')),
+                    centro: sortSeats(rowSeats.filter((s) => s.bloque !== 'izq' && s.bloque !== 'der')),
+                    der: sortSeats(rowSeats.filter((s) => s.bloque === 'der')),
+                };
+
+                activeBlockCols.forEach((col) => {
                     const blk = document.createElement('div');
                     blk.className = 'tq-block';
-                    grp.forEach((s) => blk.appendChild(createSeatButton(s)));
+                    blk.style.justifyContent = col.align;
+                    buckets[col.key].forEach((s) => {
+                        const btn = createSeatButton(s);
+                        btn.classList.add('is-sector-tinted');
+                        btn.style.setProperty('--tq-sec-accent', hexToRgba(color, 0.5));
+                        blk.appendChild(btn);
+                    });
                     blocksWrap.appendChild(blk);
                 });
             } else {
                 const blk = document.createElement('div');
                 blk.className = 'tq-block';
-                rowSeats.forEach((s) => blk.appendChild(createSeatButton(s)));
+                rowSeats.forEach((s) => {
+                    const btn = createSeatButton(s);
+                    btn.classList.add('is-sector-tinted');
+                    btn.style.setProperty('--tq-sec-accent', hexToRgba(color, 0.5));
+                    blk.appendChild(btn);
+                });
                 blocksWrap.appendChild(blk);
             }
 

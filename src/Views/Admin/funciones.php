@@ -146,7 +146,10 @@ $funciones = $pdo->query(
         <h1>Funciones y Escenarios</h1>
         <p>Programa presentaciones, asigna el escenario (ej. Teatro José María Achá), activa la taquilla y define precios por sector.</p>
     </div>
-    <button type="button" class="btn btn-primary" onclick="openFuncionModal()">+ Nueva Función</button>
+    <div class="actions-cell">
+        <a href="admin.php?view=escenarios" class="btn btn-outline">+ Crear Teatro / Escenario</a>
+        <button type="button" class="btn btn-primary" onclick="openFuncionModal()">+ Nueva Función</button>
+    </div>
 </div>
 
 <?php if (empty($funciones)): ?>
@@ -256,7 +259,10 @@ $funciones = $pdo->query(
                     <input type="datetime-local" id="fFecha" name="fecha" required>
                 </div>
                 <div class="form-group">
-                    <label for="fEscenario">Escenario</label>
+                    <label for="fEscenario" style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem;">
+                        <span>Escenario</span>
+                        <a href="admin.php?view=escenarios" class="text-xs" style="color:var(--color-crimson); text-transform:none; letter-spacing:0; font-weight:600;">+ Crear Teatro / Escenario</a>
+                    </label>
                     <select id="fEscenario" name="escenario_id">
                         <option value="0">Sin escenario numerado</option>
                         <?php foreach ($escenarios as $esc): ?>

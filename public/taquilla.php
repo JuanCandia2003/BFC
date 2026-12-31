@@ -402,6 +402,6 @@ function formatFechaCorta(string $fecha): string
         </div>
     </footer>
 
-    <script src="js/seating-map.js?v=2.6" defer></script>
+    <script src="js/seating-map.js?v=2.7" defer></script>
 </body>
 </html>

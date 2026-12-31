@@ -167,6 +167,303 @@ class LoanService
     }
 
     /**
+     * Asignación directa por administrador (ACID + SELECT ... FOR UPDATE).
+     * Acepta un array de vestuario_id (int) o de ['vestuario_id' => int, 'cantidad' => int].
+     * Crea 1 lote en estado 'aprobado' + N préstamos 'aprobado' y descuenta stock de inmediato.
+     */
+    public function assignBatchByAdmin(
+        int $bailarinId,
+        int $funcionId,
+        ?int $danzaId,
+        array $items,
+        string $observaciones = ''
+    ): array {
+        $normalized = [];
+        $seenIds = [];
+        foreach ($items as $entry) {
+            if (is_array($entry)) {
+                $vid = (int)($entry['vestuario_id'] ?? 0);
+                $qty = max(1, (int)($entry['cantidad'] ?? 1));
+            } else {
+                $vid = (int)$entry;
+                $qty = 1;
+            }
+            if ($vid <= 0) {
+                continue;
+            }
+            if (isset($seenIds[$vid])) {
+                continue;
+            }
+            $seenIds[$vid] = true;
+            $normalized[] = [
+                'vestuario_id' => $vid,
+                'cantidad' => $qty,
+            ];
+        }
+
+        if (empty($normalized)) {
+            throw new InvalidArgumentException('Debe seleccionar al menos una prenda para asignar.');
+        }
+
+        $observaciones = trim($observaciones);
+        if (strlen($observaciones) > 1000) {
+            $observaciones = substr($observaciones, 0, 1000);
+        }
+
+        $this->pdo->beginTransaction();
+
+        try {
+            // Verificar bailarín activo
+            $bStmt = $this->pdo->prepare('SELECT id, nombre FROM bailarines WHERE id = ? AND activo = 1');
+            $bStmt->execute([$bailarinId]);
+            if (!$bStmt->fetch()) {
+                $this->pdo->rollBack();
+                throw new RuntimeException('El bailarín no existe o está inactivo.');
+            }
+
+            // Verificar función activa
+            $fStmt = $this->pdo->prepare('SELECT id, nombre FROM funciones WHERE id = ? AND activo = 1');
+            $fStmt->execute([$funcionId]);
+            if (!$fStmt->fetch()) {
+                $this->pdo->rollBack();
+                throw new RuntimeException('La función seleccionada no existe o no está activa.');
+            }
+
+            // Verificar danza opcional
+            if ($danzaId !== null && $danzaId > 0) {
+                $dStmt = $this->pdo->prepare('SELECT id FROM danzas WHERE id = ? AND activo = 1');
+                $dStmt->execute([$danzaId]);
+                if (!$dStmt->fetch()) {
+                    $danzaId = null;
+                }
+            } else {
+                $danzaId = null;
+            }
+
+            $vStmt = $this->pdo->prepare(
+                'SELECT id, nombre, cantidad_disponible, activo FROM vestuarios WHERE id = ? FOR UPDATE'
+            );
+            $dupStmt = $this->pdo->prepare(
+                "SELECT id FROM prestamos
+                 WHERE bailarin_id = ? AND funcion_id = ? AND vestuario_id = ?
+                   AND estado IN ('pendiente', 'aprobado')
+                 LIMIT 1"
+            );
+
+            $validItems = [];
+            $skippedDuplicates = [];
+            $outOfStock = [];
+
+            foreach ($normalized as $req) {
+                $vid = $req['vestuario_id'];
+                $qty = $req['cantidad'];
+
+                $vStmt->execute([$vid]);
+                $v = $vStmt->fetch();
+                if (!$v || !(int)$v['activo']) {
+                    continue;
+                }
+
+                $dupStmt->execute([$bailarinId, $funcionId, $vid]);
+                if ($dupStmt->fetch()) {
+                    $skippedDuplicates[] = (string)$v['nombre'];
+                    continue;
+                }
+
+                $disp = (int)$v['cantidad_disponible'];
+                if ($disp < $qty) {
+                    $outOfStock[] = sprintf('%s (disp: %d, req: %d)', (string)$v['nombre'], $disp, $qty);
+                    continue;
+                }
+
+                $validItems[] = [
+                    'vestuario_id' => $vid,
+                    'cantidad' => $qty,
+                    'nombre' => (string)$v['nombre'],
+                ];
+            }
+
+            if (empty($validItems)) {
+                $this->pdo->rollBack();
+                $parts = [];
+                if (!empty($outOfStock)) {
+                    $parts[] = 'Stock insuficiente para: ' . implode(', ', $outOfStock);
+                }
+                if (!empty($skippedDuplicates)) {
+                    $parts[] = 'Ya tiene préstamo activo/pendiente para: ' . implode(', ', $skippedDuplicates);
+                }
+                throw new RuntimeException(!empty($parts) ? implode('. ', $parts) : 'Ninguna de las prendas seleccionadas es válida para asignar.');
+            }
+
+            // Insertar cabecera del lote directamente en estado 'aprobado'
+            $loteStmt = $this->pdo->prepare(
+                "INSERT INTO prestamo_lotes (bailarin_id, funcion_id, danza_id, observaciones, estado, fecha_solicitud)
+                 VALUES (?, ?, ?, ?, 'aprobado', NOW())"
+            );
+            $loteStmt->execute([$bailarinId, $funcionId, $danzaId, $observaciones]);
+            $loteId = (int)$this->pdo->lastInsertId();
+
+            // Descontar stock de forma segura e insertar cada préstamo como 'aprobado'
+            $decStmt = $this->pdo->prepare(
+                'UPDATE vestuarios SET cantidad_disponible = cantidad_disponible - ? WHERE id = ? AND cantidad_disponible >= ?'
+            );
+            $itemStmt = $this->pdo->prepare(
+                "INSERT INTO prestamos (lote_id, bailarin_id, vestuario_id, funcion_id, cantidad, fecha_solicitud, estado, observaciones)
+                 VALUES (?, ?, ?, ?, ?, NOW(), 'aprobado', ?)"
+            );
+
+            $prestamoIds = [];
+            $totalPiezas = 0;
+
+            foreach ($validItems as $item) {
+                $decStmt->execute([$item['cantidad'], $item['vestuario_id'], $item['cantidad']]);
+                if ($decStmt->rowCount() === 0) {
+                    $this->pdo->rollBack();
+                    throw new RuntimeException('Stock insuficiente al descontar: ' . $item['nombre']);
+                }
+
+                $itemStmt->execute([
+                    $loteId,
+                    $bailarinId,
+                    $item['vestuario_id'],
+                    $funcionId,
+                    $item['cantidad'],
+                    $observaciones,
+                ]);
+                $prestamoIds[] = (int)$this->pdo->lastInsertId();
+                $totalPiezas += $item['cantidad'];
+            }
+
+            $this->pdo->commit();
+
+            return [
+                'lote_id' => $loteId,
+                'items_count' => count($prestamoIds),
+                'total_piezas' => $totalPiezas,
+                'prestamo_ids' => $prestamoIds,
+                'skipped_duplicates' => $skippedDuplicates,
+                'out_of_stock' => $outOfStock,
+            ];
+        } catch (\Throwable $e) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Devolver en una transacción ACID todos los préstamos aprobados sin lote de un (bailarín, función).
+     */
+    public function returnOrphanGroup(int $bailarinId, int $funcionId): array
+    {
+        if ($bailarinId <= 0 || $funcionId <= 0) {
+            throw new InvalidArgumentException('Bailarín y función inválidos.');
+        }
+
+        $this->pdo->beginTransaction();
+
+        try {
+            $stmt = $this->pdo->prepare(
+                "SELECT id, cantidad
+                 FROM prestamos
+                 WHERE lote_id IS NULL AND bailarin_id = ? AND funcion_id = ? AND estado = 'aprobado'
+                 ORDER BY id ASC
+                 FOR UPDATE"
+            );
+            $stmt->execute([$bailarinId, $funcionId]);
+            $rows = $stmt->fetchAll();
+
+            $returned = 0;
+            $totalPiezas = 0;
+            foreach ($rows as $row) {
+                if ($this->returnLoanInternal((int)$row['id'], false)) {
+                    $returned++;
+                    $totalPiezas += max(1, (int)$row['cantidad']);
+                }
+            }
+
+            $this->pdo->commit();
+
+            return [
+                'bailarin_id' => $bailarinId,
+                'funcion_id' => $funcionId,
+                'returned' => $returned,
+                'total_piezas' => $totalPiezas,
+            ];
+        } catch (\Throwable $e) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Devolver todos los préstamos aprobados de una función (con lote y sin lote),
+     * recalculando los estados de cada lote padre afectado.
+     */
+    public function returnAllByFunction(int $funcionId): array
+    {
+        if ($funcionId <= 0) {
+            throw new InvalidArgumentException('Función inválida.');
+        }
+
+        $this->pdo->beginTransaction();
+
+        try {
+            $stmt = $this->pdo->prepare(
+                "SELECT id, lote_id, cantidad
+                 FROM prestamos
+                 WHERE funcion_id = ? AND estado = 'aprobado'
+                 ORDER BY id ASC
+                 FOR UPDATE"
+            );
+            $stmt->execute([$funcionId]);
+            $rows = $stmt->fetchAll();
+
+            $returned = 0;
+            $returnedBatchItems = 0;
+            $returnedOrphans = 0;
+            $totalPiezas = 0;
+            $affectedLoteIds = [];
+
+            foreach ($rows as $row) {
+                if ($this->returnLoanInternal((int)$row['id'], false)) {
+                    $returned++;
+                    $totalPiezas += max(1, (int)$row['cantidad']);
+                    if (!empty($row['lote_id'])) {
+                        $returnedBatchItems++;
+                        $affectedLoteIds[(int)$row['lote_id']] = true;
+                    } else {
+                        $returnedOrphans++;
+                    }
+                }
+            }
+
+            foreach (array_keys($affectedLoteIds) as $lid) {
+                $this->recalculateBatchStatus((int)$lid);
+            }
+
+            $this->pdo->commit();
+
+            return [
+                'funcion_id' => $funcionId,
+                'returned' => $returned,
+                'returned_batch_items' => $returnedBatchItems,
+                'returned_orphans' => $returnedOrphans,
+                'total_piezas' => $totalPiezas,
+                'lotes_actualizados' => count($affectedLoteIds),
+            ];
+        } catch (\Throwable $e) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
      * Aprobar un préstamo individual de forma atómica (ACID + SELECT ... FOR UPDATE).
      */
     public function approveLoan(int $id): bool

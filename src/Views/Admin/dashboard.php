@@ -57,6 +57,24 @@ $recentLotes = $pdo->query(
      ORDER BY l.fecha_solicitud DESC
      LIMIT 6"
 )->fetchAll();
+
+// Active legacy/orphan approved loans grouped by function
+$legacyOrphanByFuncion = $pdo->query(
+    "SELECT f.id AS funcion_id,
+            f.nombre AS funcion_nombre,
+            f.fecha AS funcion_fecha,
+            COUNT(DISTINCT p.bailarin_id) AS bailarines_count,
+            COALESCE(SUM(p.cantidad), 0) AS piezas_aprobadas
+     FROM prestamos p
+     JOIN funciones f ON f.id = p.funcion_id
+     WHERE p.lote_id IS NULL AND p.estado = 'aprobado'
+     GROUP BY f.id, f.nombre, f.fecha
+     ORDER BY piezas_aprobadas DESC, f.fecha DESC"
+)->fetchAll();
+$kpiOrphanAprobadas = 0;
+foreach ($legacyOrphanByFuncion as $lo) {
+    $kpiOrphanAprobadas += (int)$lo['piezas_aprobadas'];
+}
 ?>
 <div class="page-header">
     <div>
@@ -80,7 +98,13 @@ $recentLotes = $pdo->query(
     <div class="stat-card accent-gold">
         <span class="stat-label">Piezas en Préstamo</span>
         <span class="stat-value"><?= $kpiEnPrestamo ?></span>
-        <span class="stat-sub">Entregadas actualmente</span>
+        <span class="stat-sub">
+            <?php if ($kpiOrphanAprobadas > 0): ?>
+                Incluye <?= $kpiOrphanAprobadas ?> sin lote · <a href="admin.php?view=prestamos&estado=aprobado">Ver &rarr;</a>
+            <?php else: ?>
+                Entregadas actualmente
+            <?php endif; ?>
+        </span>
     </div>
     <div class="stat-card accent-success">
         <span class="stat-label">Vestuarios Activos</span>
@@ -144,6 +168,33 @@ $recentLotes = $pdo->query(
                         <?php endforeach; ?>
                     </tbody>
                 </table>
+            </div>
+        <?php endif; ?>
+
+        <?php if (!empty($legacyOrphanByFuncion)): ?>
+            <div class="card-header mt-4">
+                <h2 class="card-title">Préstamos Activos Sin Lote (Históricos)</h2>
+                <a href="admin.php?view=prestamos&estado=aprobado" class="btn btn-outline btn-sm">Revisar</a>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:0.55rem;">
+                <?php foreach ($legacyOrphanByFuncion as $lo): ?>
+                    <div class="tray-item">
+                        <div class="tray-item-meta">
+                            <strong><?= $e($lo['funcion_nombre']) ?></strong>
+                            <small>
+                                <?= (int)$lo['piezas_aprobadas'] ?> pieza(s) aprobada(s) sin lote
+                                · <?= (int)$lo['bailarines_count'] ?> bailarín(es)
+                                <?php if (!empty($lo['funcion_fecha'])): ?>
+                                    · <?= date('d/m/Y', strtotime((string)$lo['funcion_fecha'])) ?>
+                                <?php endif; ?>
+                            </small>
+                        </div>
+                        <a
+                            href="admin.php?view=prestamos&estado=aprobado&funcion_id=<?= (int)$lo['funcion_id'] ?>"
+                            class="btn btn-outline btn-sm"
+                        >Gestionar &rarr;</a>
+                    </div>
+                <?php endforeach; ?>
             </div>
         <?php endif; ?>
     </section>

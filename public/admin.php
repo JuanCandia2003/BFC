@@ -4,8 +4,10 @@ declare(strict_types=1);
 require_once __DIR__ . '/../bootstrap.php';
 
 use Src\Core\Auth;
+use Src\Core\Csrf;
 use Src\Core\Database;
 use Src\Core\Flash;
+use Src\Services\AdminService;
 
 Auth::requireAdmin('login.php');
 
@@ -19,9 +21,50 @@ $allowedViews = [
     'prestamos'  => 'Préstamos y Lotes',
     'bailarines' => 'Elenco / Bailarines',
     'funciones'  => 'Funciones y Escenarios',
+    'escenarios' => 'Teatros y Escenarios',
     'taquilla'   => 'Taquilla y Órdenes',
     'consultas'  => 'Consultas WhatsApp',
 ];
+
+// Global admin password change handler
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && (string)($_POST['action'] ?? '') === 'cambiar_password') {
+    Csrf::requireValid();
+    $currentAdmin = Auth::user() ?? [];
+    $adminId = (int)($currentAdmin['id'] ?? $_SESSION['user_id'] ?? 0);
+    $actual = (string)($_POST['password_actual'] ?? '');
+    $nueva = (string)($_POST['password_nueva'] ?? '');
+    $confirmar = (string)($_POST['password_confirmar'] ?? '');
+    $returnView = (string)($_POST['return_view'] ?? 'dashboard');
+    if (!array_key_exists($returnView, $allowedViews)) {
+        $returnView = 'dashboard';
+    }
+
+    if ($adminId <= 0) {
+        Flash::set('error', 'No se pudo identificar la sesión del administrador.');
+    } elseif ($actual === '' || $nueva === '' || $confirmar === '') {
+        Flash::set('error', 'Completa todos los campos de contraseña.');
+    } elseif (mb_strlen($nueva, 'UTF-8') < 8) {
+        Flash::set('error', 'La nueva contraseña debe tener al menos 8 caracteres.');
+    } elseif ($nueva !== $confirmar) {
+        Flash::set('error', 'La confirmación no coincide con la nueva contraseña.');
+    } else {
+        try {
+            $adminService = new AdminService($pdo);
+            $result = $adminService->updateAdminOwnPassword($adminId, $actual, $nueva);
+            if (!empty($result['ok'])) {
+                session_regenerate_id(true);
+                Flash::set('success', (string)($result['message'] ?? 'Contraseña actualizada correctamente.'));
+            } else {
+                Flash::set('error', (string)($result['message'] ?? 'No se pudo actualizar la contraseña.'));
+            }
+        } catch (Throwable $ex) {
+            Flash::set('error', 'Error interno al actualizar la contraseña.');
+        }
+    }
+
+    header('Location: admin.php?view=' . urlencode($returnView));
+    exit;
+}
 
 $view = (string)($_GET['view'] ?? 'dashboard');
 if (!array_key_exists($view, $allowedViews)) {
@@ -38,7 +81,13 @@ $pendingLotes = 0;
 $newConsultas = 0;
 $pendingOrdenes = 0;
 try {
-    $pendingLotes = (int)$pdo->query("SELECT COUNT(*) FROM prestamo_lotes WHERE estado IN ('pendiente','parcial')")->fetchColumn();
+    $pendingBatchCount = (int)$pdo->query("SELECT COUNT(*) FROM prestamo_lotes WHERE estado IN ('pendiente','parcial')")->fetchColumn();
+    $pendingOrphanGroups = (int)$pdo->query(
+        "SELECT COUNT(*) FROM (
+            SELECT 1 FROM prestamos WHERE lote_id IS NULL AND estado = 'pendiente' GROUP BY bailarin_id, funcion_id
+         ) t"
+    )->fetchColumn();
+    $pendingLotes = $pendingBatchCount + $pendingOrphanGroups;
 } catch (Throwable $ignored) {}
 try {
     $newConsultas = (int)$pdo->query("SELECT COUNT(*) FROM consultas_whatsapp WHERE estado = 'nueva'")->fetchColumn();
@@ -134,6 +183,12 @@ foreach ($flashes as $f) {
                         Funciones
                     </span>
                 </a>
+                <a href="admin.php?view=escenarios" class="sidebar-link <?= $view === 'escenarios' ? 'active' : '' ?>">
+                    <span class="sidebar-link-main">
+                        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/></svg>
+                        Teatros y Escenarios
+                    </span>
+                </a>
                 <a href="admin.php?view=taquilla" class="sidebar-link <?= $view === 'taquilla' ? 'active' : '' ?>">
                     <span class="sidebar-link-main">
                         <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 5v2m0 4v2m0 4v2M5 5a2 2 0 00-2 2v3a2 2 0 110 4v3a2 2 0 002 2h14a2 2 0 002-2v-3a2 2 0 110-4V7a2 2 0 00-2-2H5z"/></svg>
@@ -168,6 +223,17 @@ foreach ($flashes as $f) {
                         Ver Sitio Público
                     </span>
                 </a>
+                <button
+                    type="button"
+                    class="sidebar-link"
+                    style="width:100%; background:none; border:none; text-align:left; cursor:pointer; font-family:inherit;"
+                    onclick="toggleSidebar(false); openModal('adminPasswordModal');"
+                >
+                    <span class="sidebar-link-main">
+                        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
+                        Contraseña
+                    </span>
+                </button>
                 <a href="logout.php" class="sidebar-link">
                     <span class="sidebar-link-main">
                         <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg>
@@ -204,6 +270,48 @@ foreach ($flashes as $f) {
 
                 <?= $content ?>
             </main>
+        </div>
+    </div>
+
+    <!-- Modal Cambiar Contraseña del Administrador -->
+    <div id="adminPasswordModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="adminPasswordModalTitle">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 id="adminPasswordModalTitle">Cambiar Contraseña</h3>
+                <button type="button" class="modal-close" onclick="closeModal('adminPasswordModal')" aria-label="Cerrar">&times;</button>
+            </div>
+            <form method="POST" action="admin.php" autocomplete="off">
+                <?= Csrf::field() ?>
+                <input type="hidden" name="action" value="cambiar_password">
+                <input type="hidden" name="return_view" value="<?= $e($view) ?>">
+
+                <div class="form-group">
+                    <label for="admPwdActual">Contraseña Actual *</label>
+                    <div class="password-wrapper">
+                        <input type="password" id="admPwdActual" name="password_actual" required autocomplete="current-password">
+                        <button type="button" class="password-toggle" onclick="togglePasswordVisibility('admPwdActual', this)">Mostrar</button>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label for="admPwdNueva">Nueva Contraseña * (mín. 8 caracteres)</label>
+                    <div class="password-wrapper">
+                        <input type="password" id="admPwdNueva" name="password_nueva" required minlength="8" autocomplete="new-password">
+                        <button type="button" class="password-toggle" onclick="togglePasswordVisibility('admPwdNueva', this)">Mostrar</button>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label for="admPwdConfirmar">Confirmar Nueva Contraseña *</label>
+                    <div class="password-wrapper">
+                        <input type="password" id="admPwdConfirmar" name="password_confirmar" required minlength="8" autocomplete="new-password">
+                        <button type="button" class="password-toggle" onclick="togglePasswordVisibility('admPwdConfirmar', this)">Mostrar</button>
+                    </div>
+                </div>
+
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline" onclick="closeModal('adminPasswordModal')">Cancelar</button>
+                    <button type="submit" class="btn btn-primary">Actualizar Contraseña</button>
+                </div>
+            </form>
         </div>
     </div>
 

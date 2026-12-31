@@ -16,7 +16,30 @@ $e = static fn($v): string => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
 $currentUser = Auth::user() ?? [];
 $bailarinId = (int)($currentUser['id'] ?? $_SESSION['user_id'] ?? 0);
 $bailarinNombre = (string)($currentUser['nombre'] ?? $_SESSION['name'] ?? 'Bailarín');
+
+// Query authoritative dancer profile and gender directly from MySQL
+$bailarinStmt = $pdo->prepare(
+    "SELECT id, nombre, genero FROM bailarines WHERE id = ? AND activo = 1"
+);
+$bailarinStmt->execute([$bailarinId]);
+$bailarinRow = $bailarinStmt->fetch();
+if (!$bailarinRow) {
+    Auth::logout();
+    header('Location: login.php');
+    exit;
+}
+
+$bailarinNombre = (string)($bailarinRow['nombre'] ?? $bailarinNombre);
+$bailarinGenero = (string)($bailarinRow['genero'] ?? 'Otro');
 $inicial = mb_strtoupper(mb_substr($bailarinNombre, 0, 1, 'UTF-8'), 'UTF-8');
+
+$allowedGeneros = match ($bailarinGenero) {
+    'M' => ['Hombre', 'Unisex'],
+    'F' => ['Mujer', 'Unisex'],
+    default => ['Hombre', 'Mujer', 'Unisex'],
+};
+$isGenderFiltered = count($allowedGeneros) < 3;
+$perfilGenerosLabel = implode(' + ', $allowedGeneros);
 
 // Handle POST actions
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -70,7 +93,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $loteId = (int)$pdo->lastInsertId();
 
                     $checkStmt = $pdo->prepare(
-                        "SELECT id, nombre, cantidad_disponible FROM vestuarios WHERE id = ? AND activo = 1 FOR UPDATE"
+                        "SELECT id, nombre, genero, cantidad_disponible FROM vestuarios WHERE id = ? AND activo = 1 FOR UPDATE"
                     );
                     $insItem = $pdo->prepare(
                         "INSERT INTO prestamos (lote_id, bailarin_id, vestuario_id, funcion_id, cantidad, estado, observaciones)
@@ -79,20 +102,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     $added = 0;
                     $skipped = [];
+                    $disallowed = [];
                     foreach ($vestuarioIds as $vid) {
                         $checkStmt->execute([$vid]);
                         $row = $checkStmt->fetch();
-                        if ($row && (int)$row['cantidad_disponible'] > 0) {
+                        if (!$row) {
+                            $skipped[] = '#' . $vid;
+                            continue;
+                        }
+                        $rowGenero = (string)($row['genero'] ?? '');
+                        if (!in_array($rowGenero, $allowedGeneros, true)) {
+                            $disallowed[] = (string)$row['nombre'];
+                            continue;
+                        }
+                        if ((int)$row['cantidad_disponible'] > 0) {
                             $insItem->execute([$loteId, $bailarinId, $vid, $funcionId, $observaciones]);
                             $added++;
                         } else {
-                            $skipped[] = $row ? (string)$row['nombre'] : ('#' . $vid);
+                            $skipped[] = (string)$row['nombre'];
                         }
                     }
 
                     if ($added === 0) {
                         $pdo->rollBack();
-                        Flash::set('error', 'Ninguna de las prendas seleccionadas tiene stock disponible.');
+                        if (!empty($disallowed) && empty($skipped)) {
+                            Flash::set('warning', 'No permitido para tu perfil: ' . implode(', ', $disallowed) . '.');
+                        } else {
+                            $errParts = ['Ninguna de las prendas seleccionadas tiene stock disponible.'];
+                            if (!empty($disallowed)) {
+                                $errParts = ['Ninguna de las prendas seleccionadas pudo agregarse.'];
+                                $errParts[] = 'No permitido para tu perfil: ' . implode(', ', $disallowed) . '.';
+                            }
+                            if (!empty($skipped)) {
+                                $errParts[] = 'Sin stock: ' . implode(', ', $skipped) . '.';
+                            }
+                            Flash::set('error', implode(' ', $errParts));
+                        }
                     } else {
                         $pdo->commit();
                         $msg = "Solicitud de lote #{$loteId} enviada con {$added} prenda(s). Queda pendiente de aprobación.";
@@ -100,6 +145,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             $msg .= ' Sin stock: ' . implode(', ', $skipped) . '.';
                         }
                         Flash::set('success', $msg);
+                        if (!empty($disallowed)) {
+                            Flash::set('warning', 'No permitido para tu perfil: ' . implode(', ', $disallowed) . '.');
+                        }
                     }
                 }
             } catch (Throwable $ex) {
@@ -165,12 +213,23 @@ $danzaItemsRaw = $pdo->query(
 
 $danzaItemsMap = [];
 foreach ($danzaItemsRaw as $di) {
+    $vGenero = (string)($di['genero'] ?? '');
+    $dvGenero = trim((string)($di['dv_genero'] ?? ''));
+
+    // Layer 1: enforce strict gender filtering on both garment and dance-garment link
+    if (!in_array($vGenero, $allowedGeneros, true)) {
+        continue;
+    }
+    if ($dvGenero !== '' && !in_array($dvGenero, $allowedGeneros, true)) {
+        continue;
+    }
+
     $did = (int)$di['danza_id'];
     $danzaItemsMap[$did][] = [
         'id'         => (int)$di['vestuario_id'],
         'nombre'     => (string)$di['nombre'],
         'tipo'       => (string)$di['tipo'],
-        'genero'     => (string)$di['dv_genero'],
+        'genero'     => $vGenero,
         'talla'      => (string)($di['talla'] ?? ''),
         'color'      => (string)($di['color'] ?? ''),
         'disponible' => (int)$di['cantidad_disponible'],
@@ -178,13 +237,17 @@ foreach ($danzaItemsRaw as $di) {
     ];
 }
 
-// Fetch available loose garments
-$vestuarios = $pdo->query(
+// Layer 2: fetch available loose garments filtered strictly by allowed genders
+$generoPlaceholders = implode(', ', array_fill(0, count($allowedGeneros), '?'));
+$vestuariosStmt = $pdo->prepare(
     "SELECT id, nombre, tipo, genero, talla, color, cantidad_disponible, cantidad_total
      FROM vestuarios
      WHERE activo = 1
+       AND genero IN ({$generoPlaceholders})
      ORDER BY nombre ASC"
-)->fetchAll();
+);
+$vestuariosStmt->execute($allowedGeneros);
+$vestuarios = $vestuariosStmt->fetchAll();
 
 // Fetch dancer's batch loans & items
 $lotesStmt = $pdo->prepare(
@@ -322,15 +385,20 @@ foreach ($flashes as $f) {
                                 <h2 class="card-title">2. Agregar Prendas Sueltas</h2>
                                 <p class="text-sm text-muted">Busca prendas, calzado o accesorios individuales para sumar al mismo lote.</p>
                             </div>
+                            <span class="badge badge-neutral">
+                                <?= $isGenderFiltered
+                                    ? 'Catálogo filtrado para tu perfil: ' . $e($perfilGenerosLabel)
+                                    : 'Catálogo para tu perfil: ' . $e($perfilGenerosLabel) ?>
+                            </span>
                         </div>
 
                         <div class="filter-bar">
                             <input type="text" id="catalogSearch" class="form-control search-input" placeholder="Buscar por nombre, talla o color..." oninput="filterCatalog()">
                             <select id="catalogGenero" class="form-control" onchange="filterCatalog()">
-                                <option value="">Todos los géneros</option>
-                                <option value="Hombre">Hombre</option>
-                                <option value="Mujer">Mujer</option>
-                                <option value="Unisex">Unisex</option>
+                                <option value=""><?= $isGenderFiltered ? 'Todos (' . $e($perfilGenerosLabel) . ')' : 'Todos los géneros' ?></option>
+                                <?php foreach ($allowedGeneros as $ag): ?>
+                                    <option value="<?= $e($ag) ?>"><?= $e($ag) ?></option>
+                                <?php endforeach; ?>
                             </select>
                             <select id="catalogTipo" class="form-control" onchange="filterCatalog()">
                                 <option value="">Todos los tipos</option>
@@ -342,7 +410,7 @@ foreach ($flashes as $f) {
 
                         <?php if (empty($vestuarios)): ?>
                             <div class="empty-state">
-                                <strong>No hay vestuarios registrados.</strong>
+                                <strong>No hay vestuarios disponibles para tu perfil.</strong>
                             </div>
                         <?php else: ?>
                             <div class="catalog-grid" id="catalogGrid">
@@ -575,6 +643,7 @@ foreach ($flashes as $f) {
     <script>
         window.BFC_TOASTS = <?= json_encode($queuedToasts, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
         const DANZA_ITEMS = <?= json_encode($danzaItemsMap, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
+        const PERFIL_GENEROS_LABEL = <?= json_encode($perfilGenerosLabel, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
         const tray = new Map();
 
         function switchPortalTab(tabName, btn) {
@@ -595,7 +664,7 @@ foreach ($flashes as $f) {
             const container = document.getElementById('danceItemsContainer');
             if (!danzaId || !DANZA_ITEMS[danzaId] || DANZA_ITEMS[danzaId].length === 0) {
                 container.innerHTML = danzaId
-                    ? '<div class="empty-state"><p>Esta danza aún no tiene prendas asignadas.</p></div>'
+                    ? '<div class="empty-state"><p>Esta danza no tiene prendas disponibles para tu perfil (' + escapeHtml(PERFIL_GENEROS_LABEL) + ').</p></div>'
                     : '';
                 return;
             }
