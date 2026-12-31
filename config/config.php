@@ -1,191 +1,232 @@
 <?php
+
+declare(strict_types=1);
+
+use Src\Core\Env;
+
 /**
- * Configuración General del Proyecto BFC
- * 
- * Este archivo contiene las constantes y configuraciones
- * globales del sistema.
+ * Configuración General del Proyecto BFC v2.0
  */
 
 // ============================================
 // CONFIGURACIÓN DE LA APLICACIÓN
 // ============================================
 
-define('APP_NAME', 'Ballet Folclórico de Cochabamba');
-define('APP_SHORT_NAME', 'BFC');
-define('APP_VERSION', '1.0.0');
-define('APP_ENV', 'development'); // production | development
+if (!defined('APP_NAME')) {
+    define('APP_NAME', (string) Env::get('APP_NAME', 'Ballet Folclórico de Cochabamba'));
+}
+if (!defined('APP_SHORT_NAME')) {
+    define('APP_SHORT_NAME', (string) Env::get('APP_SHORT_NAME', 'BFC'));
+}
+if (!defined('APP_VERSION')) {
+    define('APP_VERSION', (string) Env::get('APP_VERSION', '2.0.0'));
+}
+if (!defined('APP_ENV')) {
+    define('APP_ENV', (string) Env::get('APP_ENV', 'development'));
+}
+if (!defined('APP_DEBUG')) {
+    define('APP_DEBUG', (bool) Env::get('APP_DEBUG', APP_ENV === 'development'));
+}
+if (!defined('APP_URL')) {
+    define('APP_URL', rtrim(trim((string) Env::get('APP_URL', '')), '/'));
+}
 
 // ============================================
 // CONFIGURACIÓN DE LA BASE DE DATOS
 // ============================================
 
-define('DB_HOST', 'db');
-define('DB_NAME', 'BFC');
-define('DB_USER', 'usuario');
-define('DB_PASS', 'password');
-define('DB_CHARSET', 'utf8mb4');
+if (!defined('DB_HOST')) {
+    define('DB_HOST', (string) Env::get('DB_HOST', 'db'));
+}
+if (!defined('DB_PORT')) {
+    $dbPortRaw = (int) Env::get('DB_PORT', 3306);
+    define('DB_PORT', $dbPortRaw > 0 ? $dbPortRaw : 3306);
+}
+if (!defined('DB_NAME')) {
+    define('DB_NAME', (string) Env::get('DB_NAME', Env::get('MYSQL_DATABASE', 'BFC')));
+}
+if (!defined('DB_USER')) {
+    define('DB_USER', (string) Env::get('DB_USER', Env::get('MYSQL_USER', 'usuario')));
+}
+if (!defined('DB_PASS')) {
+    define('DB_PASS', (string) Env::get('DB_PASS', Env::get('MYSQL_PASSWORD', 'password')));
+}
+if (!defined('DB_CHARSET')) {
+    define('DB_CHARSET', (string) Env::get('DB_CHARSET', 'utf8mb4'));
+}
+
+// ============================================
+// CONTACTO / WHATSAPP
+// ============================================
+
+if (!defined('WHATSAPP_NUMBER')) {
+    define('WHATSAPP_NUMBER', (string) Env::get('WHATSAPP_NUMBER', '59172706455'));
+}
 
 // ============================================
 // CONFIGURACIÓN DE RUTAS
 // ============================================
 
-$scriptDir = $_SERVER['SCRIPT_FILENAME'] ?? '';
-if (strpos($scriptDir, '/public/') !== false || strpos($scriptDir, '\\public\\') !== false) {
-    define('BASE_PATH', dirname(dirname($scriptDir)));
-} elseif (strpos($scriptDir, '/public') !== false || strpos($scriptDir, '\\public') !== false) {
-    define('BASE_PATH', dirname($scriptDir));
-} else {
-    define('BASE_PATH', dirname(__DIR__));
+if (!defined('BASE_PATH')) {
+    define('BASE_PATH', defined('BOOTSTRAP_BASE_PATH') ? BOOTSTRAP_BASE_PATH : dirname(__DIR__));
 }
-define('PUBLIC_PATH', BASE_PATH . '/public');
-define('SRC_PATH', BASE_PATH . '/src');
-define('ASSETS_PATH', BASE_PATH . '/assets');
-define('IMAGES_PATH', ASSETS_PATH . '/images');
+if (!defined('PUBLIC_PATH')) {
+    define('PUBLIC_PATH', BASE_PATH . '/public');
+}
+if (!defined('SRC_PATH')) {
+    define('SRC_PATH', BASE_PATH . '/src');
+}
+if (!defined('UPLOAD_PATH')) {
+    define('UPLOAD_PATH', PUBLIC_PATH . '/uploads/');
+}
 
 // ============================================
 // CONFIGURACIÓN DE SEGURIDAD
 // ============================================
 
-define('SESSION_NAME', 'BFC_SESSION');
-define('SESSION_LIFETIME', 3600); // 1 hora en segundos
-define('CSRF_TOKEN_NAME', 'csrf_token');
-
-// Configuración de cookies
-define('COOKIE_OPTIONS', [
-    'expires' => time() + (86400 * 30), // 30 días
-    'path' => '/',
-    'secure' => false, // true en producción con HTTPS
-    'httponly' => true,
-    'samesite' => 'Lax'
-]);
+if (!defined('SESSION_NAME')) {
+    $sessionName = trim((string) Env::get('SESSION_NAME', 'BFC_SESSION'));
+    define('SESSION_NAME', $sessionName !== '' ? $sessionName : 'BFC_SESSION');
+}
+if (!defined('SESSION_LIFETIME')) {
+    $sessionLifetimeRaw = (int) Env::get('SESSION_LIFETIME', 3600);
+    define('SESSION_LIFETIME', $sessionLifetimeRaw > 0 ? $sessionLifetimeRaw : 3600);
+}
+if (!defined('CSRF_TOKEN_NAME')) {
+    define('CSRF_TOKEN_NAME', 'csrf_token');
+}
 
 // ============================================
 // CONFIGURACIÓN DE SUBIDAS
 // ============================================
 
-define('UPLOAD_MAX_SIZE', 5242880); // 5MB en bytes
-define('UPLOAD_ALLOWED_TYPES', [
-    'image/jpeg',
-    'image/png',
-    'image/gif',
-    'image/webp'
-]);
-define('UPLOAD_PATH', BASE_PATH . '/assets/images/');
+if (!defined('UPLOAD_MAX_SIZE')) {
+    define('UPLOAD_MAX_SIZE', 5242880); // 5MB
+}
+if (!defined('UPLOAD_ALLOWED_TYPES')) {
+    define('UPLOAD_ALLOWED_TYPES', [
+        'image/jpeg',
+        'image/png',
+        'image/webp',
+    ]);
+}
 
 // ============================================
-// CONFIGURACIÓN DE PAGINACIÓN
+// PAGINACIÓN, ROLES Y ESTADOS
 // ============================================
 
-define('ITEMS_PER_PAGE', 20);
-define('MAX_PAGINATION_LINKS', 5);
+if (!defined('ITEMS_PER_PAGE')) {
+    define('ITEMS_PER_PAGE', 20);
+}
+if (!defined('ROLE_ADMIN')) {
+    define('ROLE_ADMIN', 'admin');
+}
+if (!defined('ROLE_BAILARIN')) {
+    define('ROLE_BAILARIN', 'bailarin');
+}
+if (!defined('LOAN_STATUS')) {
+    define('LOAN_STATUS', [
+        'pendiente' => 'Pendiente',
+        'aprobado' => 'Aprobado',
+        'devuelto' => 'Devuelto',
+        'rechazado' => 'Rechazado',
+    ]);
+}
 
 // ============================================
-// ROLES DE USUARIO
+// FECHA, HORA Y ERRORES
 // ============================================
 
-define('ROLE_ADMIN', 'admin');
-define('ROLE_BAILARIN', 'bailarin');
-
-// ============================================
-// ESTADOS DE PRÉSTAMO
-// ============================================
-
-define('LOAN_STATUS', [
-    'pendiente' => 'Pendiente',
-    'aprobado' => 'Aprobado',
-    'devuelto' => 'Devuelto',
-    'rechazado' => 'Rechazado'
-]);
-
-// ============================================
-// CONFIGURACIÓN DE FECHA Y HORA
-// ============================================
-
-define('DATE_FORMAT', 'd/m/Y');
-define('DATETIME_FORMAT', 'd/m/Y H:i');
-define('TIMEZONE', 'America/La_Paz');
-
-// Establecer zona horaria
+if (!defined('DATE_FORMAT')) {
+    define('DATE_FORMAT', 'd/m/Y');
+}
+if (!defined('DATETIME_FORMAT')) {
+    define('DATETIME_FORMAT', 'd/m/Y H:i');
+}
+if (!defined('TIMEZONE')) {
+    define('TIMEZONE', (string) Env::get('APP_TIMEZONE', 'America/La_Paz'));
+}
 date_default_timezone_set(TIMEZONE);
 
-// ============================================
-// CONFIGURACIÓN DE ERRORES
-// ============================================
-
-if (APP_ENV === 'development') {
+if (APP_ENV === 'production' || !APP_DEBUG) {
     error_reporting(E_ALL);
-    ini_set('display_errors', 1);
+    ini_set('display_errors', '0');
+    ini_set('display_startup_errors', '0');
+    ini_set('log_errors', '1');
 } else {
-    error_reporting(0);
-    ini_set('display_errors', 0);
+    error_reporting(E_ALL);
+    ini_set('display_errors', '1');
+    ini_set('display_startup_errors', '1');
 }
 
 // ============================================
-// RUTAS URL
+// URL BASE
 // ============================================
 
-$protocol = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
-$host = $_SERVER['HTTP_HOST'] ?? 'localhost:8080';
-$baseUrl = $protocol . '://' . $host;
-
-define('BASE_URL', $baseUrl);
-
-// ============================================
-// MENSAJES DEL SISTEMA
-// ============================================
-
-define('MESSAGES', [
-    'login_success' => 'Bienvenido al sistema',
-    'login_error' => 'Credenciales incorrectas',
-    'logout_success' => 'Sesión cerrada correctamente',
-    'save_success' => 'Datos guardados correctamente',
-    'save_error' => 'Error al guardar los datos',
-    'delete_success' => 'Eliminado correctamente',
-    'delete_error' => 'Error al eliminar',
-    'access_denied' => 'Acceso denegado',
-    'session_expired' => 'Tu sesión ha expirado'
-]);
-
-// ============================================
-// UTILIDADES
-// ============================================
-
-/**
- * Redirigir a una URL
- */
-function redirect($url) {
-    header("Location: $url");
-    exit;
-}
-
-/**
- * Obtener URL base
- */
-function base_url($path = '') {
-    return BASE_URL . '/' . ltrim($path, '/');
-}
-
-/**
- * Mostrar mensaje flash
- */
-function flash($key, $message = null) {
-    if ($message === null) {
-        return $_SESSION['flash'][$key] ?? null;
+if (!defined('BASE_URL')) {
+    if (APP_URL !== '') {
+        define('BASE_URL', APP_URL);
+    } else {
+        $forwardedProto = '';
+        if (!empty($_SERVER['HTTP_X_FORWARDED_PROTO'])) {
+            $protoParts = explode(',', (string) $_SERVER['HTTP_X_FORWARDED_PROTO']);
+            $forwardedProto = strtolower(trim($protoParts[0]));
+        }
+        $isHttps = (
+            (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off') ||
+            $forwardedProto === 'https' ||
+            ((int) ($_SERVER['SERVER_PORT'] ?? 0) === 443)
+        );
+        $protocol = $isHttps ? 'https' : 'http';
+        $host = (string) ($_SERVER['HTTP_HOST'] ?? 'localhost:8080');
+        define('BASE_URL', $protocol . '://' . $host);
     }
-    $_SESSION['flash'][$key] = $message;
 }
 
-/**
- * Sanitizar salida HTML
- */
-function e($string) {
-    return htmlspecialchars($string, ENT_QUOTES, 'UTF-8');
+// ============================================
+// HELPERS GLOBALES
+// ============================================
+
+if (!function_exists('redirect')) {
+    function redirect(string $url): never
+    {
+        header('Location: ' . $url);
+        exit;
+    }
 }
 
-/**
- * Format fecha
- */
-function format_date($date, $format = DATE_FORMAT) {
-    if (empty($date)) return '-';
-    return date($format, strtotime($date));
+if (!function_exists('base_url')) {
+    function base_url(string $path = ''): string
+    {
+        return BASE_URL . '/' . ltrim($path, '/');
+    }
+}
+
+if (!function_exists('flash')) {
+    function flash(string $key, ?string $message = null): ?string
+    {
+        if ($message === null) {
+            return $_SESSION['flash'][$key] ?? null;
+        }
+        $_SESSION['flash'][$key] = $message;
+        return $message;
+    }
+}
+
+if (!function_exists('e')) {
+    function e(mixed $string): string
+    {
+        return htmlspecialchars((string) ($string ?? ''), ENT_QUOTES, 'UTF-8');
+    }
+}
+
+if (!function_exists('format_date')) {
+    function format_date(?string $date, string $format = DATE_FORMAT): string
+    {
+        if (empty($date)) {
+            return '-';
+        }
+        $ts = strtotime($date);
+        return $ts === false ? '-' : date($format, $ts);
+    }
 }

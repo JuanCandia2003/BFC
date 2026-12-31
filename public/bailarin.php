@@ -1,744 +1,721 @@
 <?php
-session_start();
-require __DIR__ . '/../includes/db.php';
+declare(strict_types=1);
 
-if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'bailarin') {
-    header("Location: login.php");
-    exit;
-}
+require_once __DIR__ . '/../bootstrap.php';
 
-$bailarin_id = $_SESSION['user_id'];
-$mensaje = '';
+use Src\Core\Auth;
+use Src\Core\Csrf;
+use Src\Core\Database;
+use Src\Core\Flash;
 
-if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['solicitar_prestamo'])) {
-    $vestuario_id = $_POST['vestuario_id'];
-    $funcion_id = $_POST['funcion_id'];
-    
-    $stmt = $pdo->prepare("SELECT cantidad_disponible FROM vestuarios WHERE id = ?");
-    $stmt->execute([$vestuario_id]);
-    $vestuario = $stmt->fetch();
-    
-    $observaciones = isset($_POST['observaciones']) ? trim($_POST['observaciones']) : '';
+Auth::requireBailarin('login.php');
 
-    if ($vestuario && $vestuario['cantidad_disponible'] > 0) {
-        try {
-            $stmt = $pdo->prepare("INSERT INTO prestamos (bailarin_id, vestuario_id, funcion_id, estado, observaciones) VALUES (?, ?, ?, 'pendiente', ?)");
-            $stmt->execute([$bailarin_id, $vestuario_id, $funcion_id, $observaciones]);
-            $mensaje = "<script>showToast('Solicitud enviada con éxito. Pendiente de aprobación.', 'success');</script>";
-        } catch (Exception $e) {
-            $mensaje = "<script>showToast('Error al solicitar préstamo.', 'error');</script>";
+$pdo = Database::getInstance()->getConnection();
+$e = static fn($v): string => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
+
+$currentUser = Auth::user() ?? [];
+$bailarinId = (int)($currentUser['id'] ?? $_SESSION['user_id'] ?? 0);
+$bailarinNombre = (string)($currentUser['nombre'] ?? $_SESSION['name'] ?? 'Bailarín');
+$inicial = mb_strtoupper(mb_substr($bailarinNombre, 0, 1, 'UTF-8'), 'UTF-8');
+
+// Handle POST actions
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    Csrf::requireValid();
+    $action = (string)($_POST['action'] ?? '');
+
+    if ($action === 'crear_lote') {
+        $funcionId = (int)($_POST['funcion_id'] ?? 0);
+        $danzaId = (int)($_POST['danza_id'] ?? 0);
+        $observaciones = trim((string)($_POST['observaciones'] ?? ''));
+        $rawIds = $_POST['vestuario_ids'] ?? [];
+        $vestuarioIds = [];
+        if (is_array($rawIds)) {
+            foreach ($rawIds as $rid) {
+                $idInt = (int)$rid;
+                if ($idInt > 0) {
+                    $vestuarioIds[$idInt] = $idInt;
+                }
+            }
         }
-    } else {
-        $mensaje = "<script>showToast('Este vestuario no está disponible.', 'error');</script>";
+        $vestuarioIds = array_values($vestuarioIds);
+
+        if ($funcionId <= 0) {
+            Flash::set('error', 'Debes seleccionar una función para tu solicitud.');
+        } elseif (empty($vestuarioIds)) {
+            Flash::set('error', 'Agrega al menos una prenda a tu bandeja antes de enviar.');
+        } else {
+            try {
+                // Prevent duplicate spam within 60 seconds
+                $dupStmt = $pdo->prepare(
+                    "SELECT COUNT(*) FROM prestamo_lotes
+                     WHERE bailarin_id = ? AND funcion_id = ?
+                       AND fecha_solicitud >= (NOW() - INTERVAL 30 SECOND)"
+                );
+                $dupStmt->execute([$bailarinId, $funcionId]);
+                if ((int)$dupStmt->fetchColumn() > 0) {
+                    Flash::set('warning', 'Ya enviaste una solicitud para esta función hace unos segundos. Espera un momento.');
+                } else {
+                    $pdo->beginTransaction();
+
+                    $loteStmt = $pdo->prepare(
+                        "INSERT INTO prestamo_lotes (bailarin_id, funcion_id, danza_id, observaciones, estado)
+                         VALUES (?, ?, ?, ?, 'pendiente')"
+                    );
+                    $loteStmt->execute([
+                        $bailarinId,
+                        $funcionId,
+                        $danzaId > 0 ? $danzaId : null,
+                        $observaciones,
+                    ]);
+                    $loteId = (int)$pdo->lastInsertId();
+
+                    $checkStmt = $pdo->prepare(
+                        "SELECT id, nombre, cantidad_disponible FROM vestuarios WHERE id = ? AND activo = 1 FOR UPDATE"
+                    );
+                    $insItem = $pdo->prepare(
+                        "INSERT INTO prestamos (lote_id, bailarin_id, vestuario_id, funcion_id, cantidad, estado, observaciones)
+                         VALUES (?, ?, ?, ?, 1, 'pendiente', ?)"
+                    );
+
+                    $added = 0;
+                    $skipped = [];
+                    foreach ($vestuarioIds as $vid) {
+                        $checkStmt->execute([$vid]);
+                        $row = $checkStmt->fetch();
+                        if ($row && (int)$row['cantidad_disponible'] > 0) {
+                            $insItem->execute([$loteId, $bailarinId, $vid, $funcionId, $observaciones]);
+                            $added++;
+                        } else {
+                            $skipped[] = $row ? (string)$row['nombre'] : ('#' . $vid);
+                        }
+                    }
+
+                    if ($added === 0) {
+                        $pdo->rollBack();
+                        Flash::set('error', 'Ninguna de las prendas seleccionadas tiene stock disponible.');
+                    } else {
+                        $pdo->commit();
+                        $msg = "Solicitud de lote #{$loteId} enviada con {$added} prenda(s). Queda pendiente de aprobación.";
+                        if (!empty($skipped)) {
+                            $msg .= ' Sin stock: ' . implode(', ', $skipped) . '.';
+                        }
+                        Flash::set('success', $msg);
+                    }
+                }
+            } catch (Throwable $ex) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                Flash::set('error', 'No se pudo registrar la solicitud. Intenta nuevamente.');
+            }
+        }
+        header('Location: bailarin.php');
+        exit;
+    }
+
+    if ($action === 'cambiar_password') {
+        $actual = (string)($_POST['password_actual'] ?? '');
+        $nueva = (string)($_POST['password_nueva'] ?? '');
+        $confirmar = (string)($_POST['password_confirmar'] ?? '');
+
+        if (mb_strlen($nueva) < 6) {
+            Flash::set('error', 'La nueva contraseña debe tener al menos 6 caracteres.');
+        } elseif ($nueva !== $confirmar) {
+            Flash::set('error', 'Las contraseñas nuevas no coinciden.');
+        } else {
+            try {
+                $stmt = $pdo->prepare("SELECT password FROM bailarines WHERE id = ? AND activo = 1");
+                $stmt->execute([$bailarinId]);
+                $hash = (string)$stmt->fetchColumn();
+                if ($hash === '' || !password_verify($actual, $hash)) {
+                    Flash::set('error', 'Tu contraseña actual es incorrecta.');
+                } else {
+                    $newHash = password_hash($nueva, PASSWORD_DEFAULT);
+                    $upd = $pdo->prepare("UPDATE bailarines SET password = ? WHERE id = ?");
+                    $upd->execute([$newHash, $bailarinId]);
+                    Flash::set('success', 'Tu contraseña se actualizó correctamente.');
+                }
+            } catch (Throwable $ex) {
+                Flash::set('error', 'Error al actualizar tu contraseña.');
+            }
+        }
+        header('Location: bailarin.php');
+        exit;
     }
 }
 
-// Fetch Data
-$query = "SELECT * FROM vestuarios WHERE cantidad_disponible > 0";
-$params = [];
+// Fetch upcoming functions
+$funciones = $pdo->query(
+    "SELECT id, nombre, fecha, lugar FROM funciones WHERE activo = 1 AND fecha >= CURDATE() ORDER BY fecha ASC"
+)->fetchAll();
 
-if (isset($_GET['q']) && !empty($_GET['q'])) {
-    $query .= " AND nombre LIKE ?";
-    $params[] = "%" . $_GET['q'] . "%";
+// Fetch dances with their linked vestuarios for "Pedir por Baile"
+$danzas = $pdo->query(
+    "SELECT id, nombre, region, descripcion FROM danzas WHERE activo = 1 ORDER BY nombre ASC"
+)->fetchAll();
+
+$danzaItemsRaw = $pdo->query(
+    "SELECT dv.danza_id, dv.genero AS dv_genero, dv.cantidad_por_bailarin,
+            v.id AS vestuario_id, v.nombre, v.tipo, v.genero, v.talla, v.color, v.cantidad_disponible, v.cantidad_total
+     FROM danza_vestuarios dv
+     JOIN vestuarios v ON v.id = dv.vestuario_id
+     WHERE v.activo = 1
+     ORDER BY v.nombre ASC"
+)->fetchAll();
+
+$danzaItemsMap = [];
+foreach ($danzaItemsRaw as $di) {
+    $did = (int)$di['danza_id'];
+    $danzaItemsMap[$did][] = [
+        'id'         => (int)$di['vestuario_id'],
+        'nombre'     => (string)$di['nombre'],
+        'tipo'       => (string)$di['tipo'],
+        'genero'     => (string)$di['dv_genero'],
+        'talla'      => (string)($di['talla'] ?? ''),
+        'color'      => (string)($di['color'] ?? ''),
+        'disponible' => (int)$di['cantidad_disponible'],
+        'total'      => (int)$di['cantidad_total'],
+    ];
 }
 
-if (isset($_GET['genero']) && !empty($_GET['genero']) && $_GET['genero'] != 'all') {
-    $query .= " AND genero = ?";
-    $params[] = $_GET['genero'];
+// Fetch available loose garments
+$vestuarios = $pdo->query(
+    "SELECT id, nombre, tipo, genero, talla, color, cantidad_disponible, cantidad_total
+     FROM vestuarios
+     WHERE activo = 1
+     ORDER BY nombre ASC"
+)->fetchAll();
+
+// Fetch dancer's batch loans & items
+$lotesStmt = $pdo->prepare(
+    "SELECT l.*, f.nombre AS funcion_nombre, f.fecha AS funcion_fecha, d.nombre AS danza_nombre
+     FROM prestamo_lotes l
+     JOIN funciones f ON f.id = l.funcion_id
+     LEFT JOIN danzas d ON d.id = l.danza_id
+     WHERE l.bailarin_id = ?
+     ORDER BY l.fecha_solicitud DESC
+     LIMIT 30"
+);
+$lotesStmt->execute([$bailarinId]);
+$misLotes = $lotesStmt->fetchAll();
+
+$itemsStmt = $pdo->prepare(
+    "SELECT p.*, v.nombre AS vestuario_nombre, v.talla, v.color, f.nombre AS funcion_nombre
+     FROM prestamos p
+     JOIN vestuarios v ON v.id = p.vestuario_id
+     JOIN funciones f ON f.id = p.funcion_id
+     WHERE p.bailarin_id = ?
+     ORDER BY p.fecha_solicitud DESC"
+);
+$itemsStmt->execute([$bailarinId]);
+$misItemsRaw = $itemsStmt->fetchAll();
+
+$itemsByLote = [];
+$looseItems = [];
+foreach ($misItemsRaw as $it) {
+    if (!empty($it['lote_id'])) {
+        $itemsByLote[(int)$it['lote_id']][] = $it;
+    } else {
+        $looseItems[] = $it;
+    }
 }
 
-if (isset($_GET['talla']) && !empty($_GET['talla'])) {
-    $query .= " AND talla LIKE ?";
-    $params[] = "%" . $_GET['talla'] . "%";
+$flashes = Flash::getAll();
+$queuedToasts = [];
+foreach ($flashes as $f) {
+    $queuedToasts[] = [
+        'type'    => (string)($f['type'] ?? 'info'),
+        'message' => (string)($f['message'] ?? ''),
+    ];
 }
-
-$stmt = $pdo->prepare($query);
-$stmt->execute($params);
-$vestuarios = $stmt->fetchAll();
-
-$stmt = $pdo->query("SELECT * FROM funciones WHERE fecha >= CURDATE() ORDER BY fecha ASC");
-$funciones = $stmt->fetchAll();
-
-$stmt = $pdo->prepare("SELECT p.*, v.nombre as vestuario, v.imagen as v_imagen, f.nombre as funcion, f.fecha as f_fecha 
-                       FROM prestamos p 
-                       JOIN vestuarios v ON p.vestuario_id = v.id 
-                       JOIN funciones f ON p.funcion_id = f.id 
-                       WHERE p.bailarin_id = ? 
-                       ORDER BY p.fecha_solicitud DESC");
-$stmt->execute([$bailarin_id]);
-$mis_prestamos = $stmt->fetchAll();
-
-$nombre_bailarin = $_SESSION['name'];
-$inicial = strtoupper(substr($nombre_bailarin, 0, 1));
 ?>
 <!DOCTYPE html>
 <html lang="es">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Panel de Bailarín - BFC</title>
-    <link rel="stylesheet" href="css/style.css">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <style>
-        :root {
-            --primary-bg: #f8fafc;
-            --sidebar-bg: #1e293b;
-            --accent-color: #3b82f6;
-            --accent-hover: #2563eb;
-            --danger-color: #ef4444;
-            --success-color: #10b981;
-            --warning-color: #f59e0b;
-            --card-bg: #ffffff;
-            --border-color: #e2e8f0;
-            --text-main: #334155;
-            --text-muted: #64748b;
-            --badge-pending: #fef3c7;
-            --badge-pending-text: #92400e;
-            --badge-approved: #d1fae5;
-            --badge-approved-text: #065f46;
-            --badge-returned: #dbeafe;
-            --badge-returned-text: #1e40af;
-        }
-        * { box-sizing: border-box; }
-        body {
-            font-family: 'Inter', sans-serif;
-            background-color: var(--primary-bg);
-            margin: 0;
-            color: var(--text-main);
-        }
-        
-        /* Header */
-        .main-header {
-            background: var(--sidebar-bg);
-            padding: 1rem 2rem;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            position: sticky;
-            top: 0;
-            z-index: 100;
-            box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1);
-        }
-        .logo {
-            color: white;
-            font-size: 1.5rem;
-            margin: 0;
-            font-weight: 700;
-        }
-        .logo span { color: var(--accent-color); }
-        
-        .user-menu {
-            display: flex;
-            align-items: center;
-            gap: 1rem;
-        }
-        .user-info {
-            display: flex;
-            align-items: center;
-            gap: 0.75rem;
-            color: white;
-            cursor: pointer;
-            position: relative;
-        }
-        .user-avatar {
-            width: 40px;
-            height: 40px;
-            border-radius: 50%;
-            background: var(--accent-color);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            color: white;
-            font-weight: 600;
-            font-size: 1rem;
-        }
-        .user-name {
-            font-weight: 500;
-        }
-        .dropdown-menu {
-            display: none;
-            position: absolute;
-            top: 100%;
-            right: 0;
-            background: white;
-            border-radius: 0.5rem;
-            box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1);
-            min-width: 150px;
-            margin-top: 0.5rem;
-            overflow: hidden;
-        }
-        .dropdown-menu.show { display: block; }
-        .dropdown-menu a {
-            display: block;
-            padding: 0.75rem 1rem;
-            color: var(--text-main);
-            text-decoration: none;
-            transition: background 0.2s;
-        }
-        .dropdown-menu a:hover { background: var(--primary-bg); }
-        .dropdown-menu a.danger { color: var(--danger-color); }
-
-        /* Main Layout */
-        .dashboard-grid {
-            display: grid;
-            grid-template-columns: 1fr 380px;
-            gap: 2rem;
-            max-width: 1400px;
-            margin: 2rem auto;
-            padding: 0 2rem;
-        }
-        @media (max-width: 1024px) {
-            .dashboard-grid { grid-template-columns: 1fr; }
-        }
-
-        /* Cards */
-        .card {
-            background: var(--card-bg);
-            padding: 1.5rem;
-            border-radius: 1rem;
-            box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1);
-            border: 1px solid var(--border-color);
-        }
-        .card-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 1.5rem;
-            flex-wrap: wrap;
-            gap: 1rem;
-        }
-        .card-title {
-            font-size: 1.25rem;
-            font-weight: 600;
-            margin: 0;
-            color: var(--text-main);
-        }
-
-        /* Filters */
-        .filter-bar {
-            display: flex;
-            gap: 0.75rem;
-            flex-wrap: wrap;
-            margin-bottom: 1.5rem;
-            padding: 1rem;
-            background: var(--primary-bg);
-            border-radius: 0.5rem;
-        }
-        .filter-bar input,
-        .filter-bar select {
-            padding: 0.5rem 1rem;
-            border: 1px solid var(--border-color);
-            border-radius: 0.5rem;
-            font-size: 0.875rem;
-            background: white;
-        }
-        .filter-bar input:focus,
-        .filter-bar select:focus {
-            outline: none;
-            border-color: var(--accent-color);
-        }
-
-        /* Costume Grid */
-        .costume-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-            gap: 1.5rem;
-        }
-        .costume-card {
-            border: 1px solid var(--border-color);
-            border-radius: 1rem;
-            overflow: hidden;
-            transition: all 0.2s;
-            background: white;
-        }
-        .costume-card:hover {
-            transform: translateY(-4px);
-            box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1);
-        }
-        .costume-img {
-            height: 180px;
-            background: linear-gradient(135deg, #e2e8f0 0%, #cbd5e1 100%);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            overflow: hidden;
-        }
-        .costume-img img {
-            width: 100%;
-            height: 100%;
-            object-fit: cover;
-        }
-        .costume-img svg {
-            width: 48px;
-            height: 48px;
-            color: #94a3b8;
-        }
-        .costume-info {
-            padding: 1.25rem;
-        }
-        .costume-name {
-            font-weight: 600;
-            font-size: 1rem;
-            margin: 0 0 0.5rem;
-            color: var(--text-main);
-        }
-        .costume-details {
-            display: flex;
-            gap: 0.5rem;
-            margin-bottom: 1rem;
-        }
-        .costume-badge {
-            font-size: 0.75rem;
-            padding: 0.25rem 0.5rem;
-            border-radius: 0.25rem;
-            background: var(--primary-bg);
-            color: var(--text-muted);
-        }
-        .costume-stock {
-            font-size: 0.875rem;
-            color: var(--text-muted);
-            margin-bottom: 1rem;
-        }
-        .costume-stock span {
-            font-weight: 600;
-            color: var(--success-color);
-        }
-
-        /* Request Form */
-        .request-form select,
-        .request-form textarea {
-            width: 100%;
-            padding: 0.75rem;
-            border: 1px solid var(--border-color);
-            border-radius: 0.5rem;
-            font-size: 0.875rem;
-            margin-bottom: 0.75rem;
-            font-family: inherit;
-        }
-        .request-form select:focus,
-        .request-form textarea:focus {
-            outline: none;
-            border-color: var(--accent-color);
-        }
-        .btn-request {
-            width: 100%;
-            padding: 0.75rem;
-            background: var(--accent-color);
-            color: white;
-            border: none;
-            border-radius: 0.5rem;
-            font-weight: 600;
-            cursor: pointer;
-            transition: all 0.2s;
-        }
-        .btn-request:hover {
-            background: var(--accent-hover);
-            transform: translateY(-1px);
-        }
-
-        /* Sidebar - My Requests */
-        .requests-list {
-            display: flex;
-            flex-direction: column;
-            gap: 1rem;
-            max-height: 600px;
-            overflow-y: auto;
-        }
-        .request-item {
-            padding: 1rem;
-            background: var(--primary-bg);
-            border-radius: 0.75rem;
-            border: 1px solid var(--border-color);
-        }
-        .request-item-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: flex-start;
-            margin-bottom: 0.75rem;
-        }
-        .request-vestuario {
-            font-weight: 600;
-            color: var(--text-main);
-        }
-        .request-funcion {
-            font-size: 0.75rem;
-            color: var(--text-muted);
-            margin-top: 0.25rem;
-        }
-        .badge {
-            display: inline-flex;
-            align-items: center;
-            padding: 0.25rem 0.5rem;
-            border-radius: 9999px;
-            font-size: 0.7rem;
-            font-weight: 600;
-            text-transform: capitalize;
-        }
-        .badge-pending { background: var(--badge-pending); color: var(--badge-pending-text); }
-        .badge-approved { background: var(--badge-approved); color: var(--badge-approved-text); }
-        .badge-returned { background: var(--badge-returned); color: var(--badge-returned-text); }
-        
-        .request-details {
-            font-size: 0.8rem;
-            color: var(--text-muted);
-        }
-        .request-date {
-            font-size: 0.7rem;
-            color: var(--text-muted);
-            margin-top: 0.5rem;
-        }
-
-        /* Empty State */
-        .empty-state {
-            text-align: center;
-            padding: 3rem;
-            color: var(--text-muted);
-        }
-        .empty-state svg {
-            width: 64px;
-            height: 64px;
-            margin-bottom: 1rem;
-            opacity: 0.5;
-        }
-
-        /* Modal */
-        .modal {
-            display: none;
-            position: fixed;
-            z-index: 1000;
-            left: 0;
-            top: 0;
-            width: 100%;
-            height: 100%;
-            background-color: rgba(0,0,0,0.5);
-            backdrop-filter: blur(4px);
-            align-items: center;
-            justify-content: center;
-        }
-        .modal.active { display: flex; }
-        .modal-content {
-            background: white;
-            border-radius: 1rem;
-            padding: 2rem;
-            width: 90%;
-            max-width: 450px;
-            box-shadow: 0 20px 25px -5px rgba(0,0,0,0.1);
-            animation: slideUp 0.3s ease;
-        }
-        @keyframes slideUp {
-            from { transform: translateY(20px); opacity: 0; }
-            to { transform: translateY(0); opacity: 1; }
-        }
-        .modal-title {
-            font-size: 1.25rem;
-            font-weight: 600;
-            margin: 0 0 1.5rem;
-        }
-        .modal-summary {
-            background: var(--primary-bg);
-            padding: 1rem;
-            border-radius: 0.5rem;
-            margin-bottom: 1.5rem;
-        }
-        .modal-summary-row {
-            display: flex;
-            justify-content: space-between;
-            padding: 0.5rem 0;
-            border-bottom: 1px solid var(--border-color);
-        }
-        .modal-summary-row:last-child { border-bottom: none; }
-        .modal-summary-label { color: var(--text-muted); font-size: 0.875rem; }
-        .modal-summary-value { font-weight: 500; }
-        .modal-actions {
-            display: flex;
-            gap: 0.75rem;
-        }
-        .modal-actions button,
-        .modal-actions a {
-            flex: 1;
-            padding: 0.75rem;
-            border-radius: 0.5rem;
-            font-weight: 600;
-            text-align: center;
-            text-decoration: none;
-            cursor: pointer;
-            transition: all 0.2s;
-        }
-        .btn-confirm {
-            background: var(--accent-color);
-            color: white;
-            border: none;
-        }
-        .btn-confirm:hover { background: var(--accent-hover); }
-        .btn-cancel {
-            background: var(--primary-bg);
-            color: var(--text-main);
-            border: 1px solid var(--border-color);
-        }
-        .btn-cancel:hover { background: var(--border-color); }
-
-        /* Toast */
-        .toast-container {
-            position: fixed;
-            top: 1rem;
-            right: 1rem;
-            z-index: 2000;
-            display: flex;
-            flex-direction: column;
-            gap: 0.5rem;
-        }
-        .toast {
-            padding: 1rem 1.5rem;
-            border-radius: 0.5rem;
-            color: white;
-            font-weight: 500;
-            animation: slideIn 0.3s ease;
-            box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1);
-        }
-        .toast-success { background: var(--success-color); }
-        .toast-error { background: var(--danger-color); }
-        @keyframes slideIn {
-            from { transform: translateX(100%); opacity: 0; }
-            to { transform: translateX(0); opacity: 1; }
-        }
-
-        /* Mobile Responsive */
-        @media (max-width: 768px) {
-            .dashboard-grid { padding: 0 1rem; }
-            .main-header { padding: 1rem; }
-            .user-name { display: none; }
-            .costume-grid { grid-template-columns: 1fr 1fr; }
-            .costume-img { height: 140px; }
-        }
-    </style>
+    <title>Portal del Bailarín — BFC</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="css/tokens.css">
+    <link rel="stylesheet" href="css/panel.css">
 </head>
 <body>
-    <header class="main-header">
-        <h1 class="logo">BFC <span>Panel</span></h1>
-        <div class="user-menu">
-            <div class="user-info" onclick="toggleDropdown()">
-                <div class="user-avatar"><?php echo $inicial; ?></div>
-                <span class="user-name"><?php echo htmlspecialchars($nombre_bailarin); ?></span>
-                <svg style="width:16px;height:16px;color:white;" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
-            </div>
-            <div class="dropdown-menu" id="userDropdown">
-                <a href="#" onclick="confirmLogout()">Cerrar Sesión</a>
+    <header class="portal-header">
+        <div class="portal-header-inner">
+            <a href="bailarin.php" class="sidebar-brand-link">
+                <div class="brand-monogram">BFC</div>
+                <div class="brand-text-wrap">
+                    <strong>Portal del Bailarín</strong>
+                    <span>Vestuario &amp; Préstamos</span>
+                </div>
+            </a>
+
+            <div class="portal-nav-actions">
+                <div class="sidebar-user">
+                    <div class="user-avatar"><?= $e($inicial) ?></div>
+                    <div class="user-meta">
+                        <strong><?= $e($bailarinNombre) ?></strong>
+                        <span>Elenco Oficial</span>
+                    </div>
+                </div>
+                <button type="button" class="btn btn-outline btn-sm" onclick="openModal('passwordModal')">
+                    Contraseña
+                </button>
+                <a href="logout.php" class="btn btn-primary btn-sm">Salir</a>
             </div>
         </div>
     </header>
 
-    <?php echo $mensaje; ?>
+    <main class="portal-container">
+        <?php foreach ($flashes as $f): ?>
+            <?php
+                $fType = (string)($f['type'] ?? 'info');
+                $cssType = in_array($fType, ['success', 'error', 'danger', 'warning', 'info'], true) ? $fType : 'info';
+            ?>
+            <div class="alert alert-<?= $e($cssType) ?>" role="status">
+                <span><?= $e($f['message'] ?? '') ?></span>
+            </div>
+        <?php endforeach; ?>
 
-    <div class="dashboard-grid">
-        <!-- Main Content - Catalog -->
-        <div class="main-content">
+        <div class="portal-tabs" role="tablist">
+            <button type="button" class="portal-tab active" data-tab="solicitar" onclick="switchPortalTab('solicitar', this)">
+                Nueva Solicitud (2 en 1)
+            </button>
+            <button type="button" class="portal-tab" data-tab="historial" onclick="switchPortalTab('historial', this)">
+                Mis Solicitudes (<?= count($misLotes) + count($looseItems) ?>)
+            </button>
+        </div>
+
+        <section id="tab-solicitar">
+            <div class="portal-grid">
+                <div>
+                    <!-- 1. Pedir por Baile -->
+                    <div class="dance-selector-card">
+                        <div class="card-header">
+                            <div>
+                                <h2 class="card-title">1. Pedir por Baile</h2>
+                                <p class="text-sm text-muted">Elige una danza y desmarca las prendas que ya tienes propias.</p>
+                            </div>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="danzaSelect">Seleccionar Danza</label>
+                            <select id="danzaSelect" class="form-control" onchange="renderDanceItems(this.value)">
+                                <option value="">— Elige una danza para cargar su traje completo —</option>
+                                <?php foreach ($danzas as $d): ?>
+                                    <option value="<?= (int)$d['id'] ?>">
+                                        <?= $e($d['nombre']) ?><?= !empty($d['region']) ? ' (' . $e($d['region']) . ')' : '' ?>
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+
+                        <div id="danceItemsContainer"></div>
+                    </div>
+
+                    <!-- 2. Agregar Prendas Sueltas -->
+                    <div class="card">
+                        <div class="card-header">
+                            <div>
+                                <h2 class="card-title">2. Agregar Prendas Sueltas</h2>
+                                <p class="text-sm text-muted">Busca prendas, calzado o accesorios individuales para sumar al mismo lote.</p>
+                            </div>
+                        </div>
+
+                        <div class="filter-bar">
+                            <input type="text" id="catalogSearch" class="form-control search-input" placeholder="Buscar por nombre, talla o color..." oninput="filterCatalog()">
+                            <select id="catalogGenero" class="form-control" onchange="filterCatalog()">
+                                <option value="">Todos los géneros</option>
+                                <option value="Hombre">Hombre</option>
+                                <option value="Mujer">Mujer</option>
+                                <option value="Unisex">Unisex</option>
+                            </select>
+                            <select id="catalogTipo" class="form-control" onchange="filterCatalog()">
+                                <option value="">Todos los tipos</option>
+                                <option value="prenda">Prenda</option>
+                                <option value="calzado">Calzado</option>
+                                <option value="accesorio">Accesorio</option>
+                            </select>
+                        </div>
+
+                        <?php if (empty($vestuarios)): ?>
+                            <div class="empty-state">
+                                <strong>No hay vestuarios registrados.</strong>
+                            </div>
+                        <?php else: ?>
+                            <div class="catalog-grid" id="catalogGrid">
+                                <?php foreach ($vestuarios as $v): ?>
+                                    <?php
+                                        $disp = (int)$v['cantidad_disponible'];
+                                        $tot = (int)$v['cantidad_total'];
+                                        $searchKey = mb_strtolower($v['nombre'] . ' ' . $v['talla'] . ' ' . $v['color'] . ' ' . $v['tipo'] . ' ' . $v['genero'], 'UTF-8');
+                                    ?>
+                                    <article
+                                        class="garment-card"
+                                        data-search="<?= $e($searchKey) ?>"
+                                        data-genero="<?= $e($v['genero']) ?>"
+                                        data-tipo="<?= $e($v['tipo']) ?>"
+                                    >
+                                        <div>
+                                            <h4><?= $e($v['nombre']) ?></h4>
+                                            <div class="chip-list mt-2">
+                                                <span class="badge badge-<?= strtolower($e($v['genero'])) ?>"><?= $e($v['genero']) ?></span>
+                                                <?php if ($v['talla'] !== ''): ?>
+                                                    <span class="badge badge-neutral">Talla <?= $e($v['talla']) ?></span>
+                                                <?php endif; ?>
+                                                <?php if ($v['color'] !== ''): ?>
+                                                    <span class="badge badge-neutral"><?= $e($v['color']) ?></span>
+                                                <?php endif; ?>
+                                            </div>
+                                        </div>
+                                        <div class="flex-between">
+                                            <span class="text-xs <?= $disp > 0 ? 'text-muted' : 'badge badge-low-stock' ?>">
+                                                <?php if ($disp > 0): ?>
+                                                    Stock: <strong><?= $disp ?></strong> / <?= $tot ?>
+                                                <?php else: ?>
+                                                    Agotado (0 / <?= $tot ?>)
+                                                <?php endif; ?>
+                                            </span>
+                                            <button
+                                                type="button"
+                                                class="btn btn-dark btn-sm"
+                                                <?= $disp <= 0 ? 'disabled' : '' ?>
+                                                onclick="addToTray(<?= (int)$v['id'] ?>, <?= $e(json_encode((string)$v['nombre'], JSON_UNESCAPED_UNICODE)) ?>, <?= $e(json_encode(trim(($v['talla'] !== '' ? 'Talla ' . $v['talla'] : '') . ($v['color'] !== '' ? ' · ' . $v['color'] : '')), JSON_UNESCAPED_UNICODE)) ?>)"
+                                            >
+                                                + Agregar
+                                            </button>
+                                        </div>
+                                    </article>
+                                <?php endforeach; ?>
+                            </div>
+                        <?php endif; ?>
+                    </div>
+                </div>
+
+                <!-- Sticky Batch Tray -->
+                <aside class="card tray-card" aria-label="Bandeja de solicitud">
+                    <div class="card-header">
+                        <h2 class="card-title">Mi Bandeja</h2>
+                        <span class="badge badge-gold" id="trayCountBadge">0 prendas</span>
+                    </div>
+
+                    <form method="POST" action="bailarin.php" id="batchForm" onsubmit="return validateTraySubmit()">
+                        <?= Csrf::field() ?>
+                        <input type="hidden" name="action" value="crear_lote">
+                        <input type="hidden" name="danza_id" id="trayDanzaId" value="">
+                        <div id="trayHiddenInputs"></div>
+
+                        <div class="tray-list" id="trayList">
+                            <div class="empty-state">
+                                <p>Agrega prendas desde "Pedir por Baile" o desde el catálogo.</p>
+                            </div>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="funcionSelect">Función *</label>
+                            <select name="funcion_id" id="funcionSelect" class="form-control" required>
+                                <option value="">Selecciona una próxima función</option>
+                                <?php foreach ($funciones as $f): ?>
+                                    <option value="<?= (int)$f['id'] ?>">
+                                        <?= $e($f['nombre']) ?> (<?= date('d/m/Y', strtotime((string)$f['fecha'])) ?>)
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="trayObs">Observaciones (opcional)</label>
+                            <textarea name="observaciones" id="trayObs" rows="2" placeholder="Ej. Ya tengo sombrero propio, necesito talla M..."></textarea>
+                        </div>
+
+                        <div class="flex-between gap-2">
+                            <button type="button" class="btn btn-outline btn-sm" onclick="clearTray()">Vaciar</button>
+                            <button type="submit" class="btn btn-primary" style="flex:1;">Enviar Solicitud de Lote</button>
+                        </div>
+                    </form>
+                </aside>
+            </div>
+        </section>
+
+        <section id="tab-historial" style="display:none;">
             <div class="card">
                 <div class="card-header">
-                    <h2 class="card-title">Catálogo de Vestuario</h2>
+                    <h2 class="card-title">Historial de Solicitudes</h2>
                 </div>
 
-                <!-- Filters -->
-                <form method="GET" class="filter-bar">
-                    <input type="text" name="q" placeholder="Buscar vestuario..." value="<?php echo isset($_GET['q']) ? htmlspecialchars($_GET['q']) : ''; ?>" style="flex: 1; min-width: 150px;">
-                    <select name="genero">
-                        <option value="all">Todos los géneros</option>
-                        <option value="Hombre" <?php echo isset($_GET['genero']) && $_GET['genero'] == 'Hombre' ? 'selected' : ''; ?>>Hombre</option>
-                        <option value="Mujer" <?php echo isset($_GET['genero']) && $_GET['genero'] == 'Mujer' ? 'selected' : ''; ?>>Mujer</option>
-                        <option value="Unisex" <?php echo isset($_GET['genero']) && $_GET['genero'] == 'Unisex' ? 'selected' : ''; ?>>Unisex</option>
-                    </select>
-                    <button type="submit" class="btn-request" style="width: auto; padding: 0.5rem 1.5rem;">Buscar</button>
-                    <?php if(isset($_GET['q']) || (isset($_GET['genero']) && $_GET['genero'] != 'all')): ?>
-                    <a href="bailarin.php" class="btn-request" style="width: auto; padding: 0.5rem 1.5rem; background: #6b7280; text-decoration: none;">Limpiar</a>
-                    <?php endif; ?>
-                </form>
-
-                <!-- Costume Grid -->
-                <?php if (empty($vestuarios)): ?>
+                <?php if (empty($misLotes) && empty($looseItems)): ?>
                     <div class="empty-state">
-                        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"></path></svg>
-                        <p>No hay vestuarios disponibles</p>
+                        <strong>Aún no tienes solicitudes registradas.</strong>
+                        <p>Usa la pestaña "Nueva Solicitud" para pedir el traje de tu próxima función.</p>
                     </div>
                 <?php else: ?>
-                    <div class="costume-grid">
-                        <?php foreach ($vestuarios as $v): ?>
-                            <div class="costume-card">
-                                <div class="costume-img">
-                                    <?php if ($v['imagen']): ?>
-                                        <img src="assets/images/<?php echo htmlspecialchars($v['imagen']); ?>" alt="<?php echo htmlspecialchars($v['nombre']); ?>">
-                                    <?php else: ?>
-                                        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
-                                    <?php endif; ?>
-                                </div>
-                                <div class="costume-info">
-                                    <h3 class="costume-name"><?php echo htmlspecialchars($v['nombre']); ?></h3>
-                                    <div class="costume-details">
-                                        <span class="costume-badge"><?php echo htmlspecialchars($v['talla']); ?></span>
-                                        <span class="costume-badge"><?php echo $v['genero']; ?></span>
+                    <?php foreach ($misLotes as $lote): ?>
+                        <?php
+                            $lid = (int)$lote['id'];
+                            $estado = (string)$lote['estado'];
+                            $loteItems = $itemsByLote[$lid] ?? [];
+                        ?>
+                        <div class="lote-card" id="lote-<?= $lid ?>">
+                            <div class="lote-header" onclick="toggleLote(<?= $lid ?>)">
+                                <div class="lote-info">
+                                    <div class="lote-title">
+                                        <span>Lote #<?= $lid ?> — <?= $e($lote['funcion_nombre']) ?></span>
+                                        <span class="badge badge-<?= $e($estado) ?>"><?= $e($estado) ?></span>
+                                        <?php if (!empty($lote['danza_nombre'])): ?>
+                                            <span class="badge badge-gold"><?= $e($lote['danza_nombre']) ?></span>
+                                        <?php endif; ?>
                                     </div>
-                                    <div class="costume-stock">
-                                        Disponibles: <span><?php echo $v['cantidad_disponible']; ?></span> / <?php echo $v['cantidad_total']; ?>
+                                    <div class="lote-meta">
+                                        Solicitado: <?= date('d/m/Y H:i', strtotime((string)$lote['fecha_solicitud'])) ?> ·
+                                        Función: <?= date('d/m/Y', strtotime((string)$lote['funcion_fecha'])) ?> ·
+                                        <?= count($loteItems) ?> prenda(s)
                                     </div>
-                                    
-                                    <button type="button" class="btn-request" onclick="openRequestModal(<?php echo $v['id']; ?>, '<?php echo htmlspecialchars($v['nombre']); ?>', <?php echo $v['cantidad_disponible']; ?>)">
-                                        Solicitar Préstamo
-                                    </button>
                                 </div>
+                                <span class="btn btn-outline btn-sm">Ver detalle</span>
                             </div>
-                        <?php endforeach; ?>
-                    </div>
-                <?php endif; ?>
-            </div>
-        </div>
-
-        <!-- Sidebar - My Requests -->
-        <div class="sidebar">
-            <div class="card">
-                <h2 class="card-title" style="margin-bottom: 1.5rem;">Mis Solicitudes</h2>
-                
-                <?php if (empty($mis_prestamos)): ?>
-                    <div class="empty-state" style="padding: 2rem;">
-                        <p>No tienes solicitudes aún</p>
-                    </div>
-                <?php else: ?>
-                    <div class="requests-list">
-                        <?php foreach ($mis_prestamos as $p): ?>
-                            <div class="request-item">
-                                <div class="request-item-header">
-                                    <div>
-                                        <div class="request-vestuario"><?php echo htmlspecialchars($p['vestuario']); ?></div>
-                                        <div class="request-funcion"><?php echo htmlspecialchars($p['funcion']); ?></div>
-                                    </div>
-                                    <span class="badge badge-<?php echo $p['estado']; ?>"><?php echo ucfirst($p['estado']); ?></span>
-                                </div>
-                                <?php if($p['observaciones']): ?>
-                                <div class="request-details">
-                                    <strong>Obs:</strong> <?php echo htmlspecialchars($p['observaciones']); ?>
-                                </div>
+                            <div class="lote-body">
+                                <?php if (!empty($lote['observaciones'])): ?>
+                                    <p class="text-sm text-muted mb-2"><strong>Observaciones:</strong> <?= $e($lote['observaciones']) ?></p>
                                 <?php endif; ?>
-                                <div class="request-date">
-                                    Solicitado: <?php echo date('d/m/Y H:i', strtotime($p['fecha_solicitud'])); ?>
-                                    <?php if($p['fecha_devolucion']): ?>
-                                    <br>Devuelto: <?php echo date('d/m/Y', strtotime($p['fecha_devolucion'])); ?>
-                                    <?php endif; ?>
+                                <div class="table-wrap">
+                                    <table class="data-table">
+                                        <thead>
+                                            <tr>
+                                                <th>Prenda</th>
+                                                <th>Talla / Color</th>
+                                                <th>Estado</th>
+                                                <th>Devolución</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <?php foreach ($loteItems as $it): ?>
+                                                <tr>
+                                                    <td><strong><?= $e($it['vestuario_nombre']) ?></strong></td>
+                                                    <td class="text-xs text-muted">
+                                                        <?= $e(trim(($it['talla'] ?? '') . ' ' . ($it['color'] ?? ''))) ?: '—' ?>
+                                                    </td>
+                                                    <td><span class="badge badge-<?= $e($it['estado']) ?>"><?= $e($it['estado']) ?></span></td>
+                                                    <td class="text-xs text-muted">
+                                                        <?= !empty($it['fecha_devolucion']) ? date('d/m/Y', strtotime((string)$it['fecha_devolucion'])) : '—' ?>
+                                                    </td>
+                                                </tr>
+                                            <?php endforeach; ?>
+                                        </tbody>
+                                    </table>
                                 </div>
                             </div>
-                        <?php endforeach; ?>
-                    </div>
+                        </div>
+                    <?php endforeach; ?>
+
+                    <?php if (!empty($looseItems)): ?>
+                        <h3 class="mt-4 mb-2">Préstamos Individuales Anteriores</h3>
+                        <div class="table-wrap">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>Prenda</th>
+                                        <th>Función</th>
+                                        <th>Fecha</th>
+                                        <th>Estado</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <?php foreach ($looseItems as $li): ?>
+                                        <tr>
+                                            <td><strong><?= $e($li['vestuario_nombre']) ?></strong></td>
+                                            <td><?= $e($li['funcion_nombre']) ?></td>
+                                            <td class="text-xs text-muted"><?= date('d/m/Y H:i', strtotime((string)$li['fecha_solicitud'])) ?></td>
+                                            <td><span class="badge badge-<?= $e($li['estado']) ?>"><?= $e($li['estado']) ?></span></td>
+                                        </tr>
+                                    <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        </div>
+                    <?php endif; ?>
                 <?php endif; ?>
             </div>
-        </div>
-    </div>
+        </section>
+    </main>
 
-    <!-- Request Modal -->
-    <div id="requestModal" class="modal">
+    <!-- Password Change Modal -->
+    <div id="passwordModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="pwModalTitle">
         <div class="modal-content">
-            <h3 class="modal-title">Confirmar Solicitud</h3>
-            <div class="modal-summary">
-                <div class="modal-summary-row">
-                    <span class="modal-summary-label">Vestuario</span>
-                    <span class="modal-summary-value" id="modalVestuario"></span>
-                </div>
-                <div class="modal-summary-row">
-                    <span class="modal-summary-label">Disponibles</span>
-                    <span class="modal-summary-value" id="modalStock"></span>
-                </div>
-                <div class="modal-summary-row">
-                    <span class="modal-summary-label">Función</span>
-                    <span class="modal-summary-value" id="modalFuncion"></span>
-                </div>
-                <div class="modal-summary-row">
-                    <span class="modal-summary-label">Observaciones</span>
-                    <span class="modal-summary-value" id="modalObservaciones">-</span>
-                </div>
+            <div class="modal-header">
+                <h3 id="pwModalTitle">Cambiar Contraseña</h3>
+                <button type="button" class="modal-close" onclick="closeModal('passwordModal')" aria-label="Cerrar">&times;</button>
             </div>
-            <form method="POST" id="modalForm">
-                <input type="hidden" name="vestuario_id" id="modalVestuarioId">
-                <div class="request-form" style="margin-bottom: 1rem;">
-                    <select name="funcion_id" id="modalFuncionSelect" required>
-                        <option value="">Seleccionar Función *</option>
-                        <?php foreach ($funciones as $f): ?>
-                            <option value="<?php echo $f['id']; ?>"><?php echo htmlspecialchars($f['nombre']); ?> (<?php echo date('d/m/Y', strtotime($f['fecha'])); ?>)</option>
-                        <?php endforeach; ?>
-                    </select>
-                    <textarea name="observaciones" id="modalObservacionesInput" placeholder="Observaciones (opcional)" rows="2"></textarea>
+            <form method="POST" action="bailarin.php">
+                <?= Csrf::field() ?>
+                <input type="hidden" name="action" value="cambiar_password">
+
+                <div class="form-group">
+                    <label for="password_actual">Contraseña Actual</label>
+                    <input type="password" id="password_actual" name="password_actual" required autocomplete="current-password">
                 </div>
-                <div class="modal-actions">
-                    <button type="button" class="btn-cancel" onclick="closeModal()">Cancelar</button>
-                    <button type="submit" name="solicitar_prestamo" class="btn-confirm">Confirmar Solicitud</button>
+                <div class="form-group">
+                    <label for="password_nueva">Nueva Contraseña (mínimo 6 caracteres)</label>
+                    <input type="password" id="password_nueva" name="password_nueva" minlength="6" required autocomplete="new-password">
+                </div>
+                <div class="form-group">
+                    <label for="password_confirmar">Confirmar Nueva Contraseña</label>
+                    <input type="password" id="password_confirmar" name="password_confirmar" minlength="6" required autocomplete="new-password">
+                </div>
+
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline" onclick="closeModal('passwordModal')">Cancelar</button>
+                    <button type="submit" class="btn btn-primary">Guardar Contraseña</button>
                 </div>
             </form>
         </div>
     </div>
 
-    <!-- Logout Modal -->
-    <div id="logoutModal" class="modal">
-        <div class="modal-content" style="max-width: 350px; text-align: center;">
-            <h3 class="modal-title">¿Cerrar Sesión?</h3>
-            <p style="color: var(--text-muted); margin-bottom: 1.5rem;">¿Estás seguro de que deseas cerrar tu sesión?</p>
-            <div class="modal-actions">
-                <button class="btn-cancel" onclick="closeLogoutModal()">Cancelar</button>
-                <a href="logout.php" class="btn-confirm" style="display: block; padding: 0.75rem; border-radius: 0.5rem;">Sí, Cerrar</a>
-            </div>
-        </div>
-    </div>
-
-    <!-- Toast Container -->
     <div class="toast-container" id="toastContainer"></div>
-
     <script>
-        // Dropdown
-        function toggleDropdown() {
-            document.getElementById('userDropdown').classList.toggle('show');
+        window.BFC_TOASTS = <?= json_encode($queuedToasts, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
+        const DANZA_ITEMS = <?= json_encode($danzaItemsMap, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
+        const tray = new Map();
+
+        function switchPortalTab(tabName, btn) {
+            document.getElementById('tab-solicitar').style.display = tabName === 'solicitar' ? '' : 'none';
+            document.getElementById('tab-historial').style.display = tabName === 'historial' ? '' : 'none';
+            document.querySelectorAll('.portal-tab').forEach(function (t) {
+                t.classList.toggle('active', t === btn);
+            });
         }
-        document.addEventListener('click', function(e) {
-            if (!e.target.closest('.user-info')) {
-                document.getElementById('userDropdown').classList.remove('show');
+
+        function escapeHtml(str) {
+            const div = document.createElement('div');
+            div.textContent = str == null ? '' : String(str);
+            return div.innerHTML;
+        }
+
+        function renderDanceItems(danzaId) {
+            const container = document.getElementById('danceItemsContainer');
+            if (!danzaId || !DANZA_ITEMS[danzaId] || DANZA_ITEMS[danzaId].length === 0) {
+                container.innerHTML = danzaId
+                    ? '<div class="empty-state"><p>Esta danza aún no tiene prendas asignadas.</p></div>'
+                    : '';
+                return;
             }
-        });
-
-        // Request Modal
-        function openRequestModal(id, nombre, stock) {
-            document.getElementById('modalVestuario').textContent = nombre;
-            document.getElementById('modalStock').textContent = stock;
-            document.getElementById('modalVestuarioId').value = id;
-            document.getElementById('modalObservaciones').textContent = document.getElementById('modalObservacionesInput').value || '-';
-            document.getElementById('requestModal').classList.add('active');
+            const items = DANZA_ITEMS[danzaId];
+            let html = '<div class="dance-items-checklist">';
+            items.forEach(function (it) {
+                const disabled = it.disponible <= 0;
+                const meta = [it.genero, it.talla ? 'Talla ' + it.talla : '', it.color].filter(Boolean).join(' · ');
+                html += '<label class="check-card">'
+                    + '<input type="checkbox" class="dance-check" value="' + it.id + '" '
+                    + 'data-nombre="' + escapeHtml(it.nombre) + '" '
+                    + 'data-meta="' + escapeHtml(meta) + '" '
+                    + (disabled ? 'disabled' : 'checked') + '>'
+                    + '<div><strong>' + escapeHtml(it.nombre) + '</strong>'
+                    + '<div class="text-xs text-muted">' + escapeHtml(meta) + '</div>'
+                    + '<div class="text-xs ' + (disabled ? 'fw-bold' : 'text-muted') + '">'
+                    + (disabled ? 'Sin stock (0/' + it.total + ')' : 'Disponible: ' + it.disponible + '/' + it.total)
+                    + '</div></div></label>';
+            });
+            html += '</div>';
+            html += '<div class="mt-4"><button type="button" class="btn btn-gold" onclick="addCheckedDanceItems(' + Number(danzaId) + ')">Agregar seleccionados a la bandeja</button></div>';
+            container.innerHTML = html;
         }
 
-        function closeModal() {
-            document.getElementById('requestModal').classList.remove('active');
+        function addCheckedDanceItems(danzaId) {
+            const checks = document.querySelectorAll('.dance-check:checked');
+            let count = 0;
+            checks.forEach(function (chk) {
+                const id = Number(chk.value);
+                if (!tray.has(id)) {
+                    tray.set(id, {
+                        id: id,
+                        nombre: chk.getAttribute('data-nombre') || '',
+                        meta: chk.getAttribute('data-meta') || ''
+                    });
+                    count++;
+                }
+            });
+            document.getElementById('trayDanzaId').value = String(danzaId);
+            renderTray();
+            if (count > 0) {
+                window.showToast('Se agregaron ' + count + ' prenda(s) del baile a tu bandeja.', 'success');
+            } else {
+                window.showToast('Las prendas marcadas ya están en tu bandeja.', 'info');
+            }
         }
 
-        document.getElementById('modalObservacionesInput').addEventListener('input', function() {
-            document.getElementById('modalObservaciones').textContent = this.value || '-';
-        });
-
-        // Logout Modal
-        function confirmLogout() {
-            document.getElementById('logoutModal').classList.add('active');
-            document.getElementById('userDropdown').classList.remove('show');
-        }
-        function closeLogoutModal() {
-            document.getElementById('logoutModal').classList.remove('active');
+        function addToTray(id, nombre, meta) {
+            id = Number(id);
+            if (tray.has(id)) {
+                window.showToast('Esta prenda ya está en tu bandeja.', 'info');
+                return;
+            }
+            tray.set(id, { id: id, nombre: nombre, meta: meta });
+            renderTray();
+            window.showToast('Agregado: ' + nombre, 'success');
         }
 
-        // Close modals on backdrop click
-        document.getElementById('requestModal').addEventListener('click', function(e) {
-            if (e.target === this) closeModal();
-        });
-        document.getElementById('logoutModal').addEventListener('click', function(e) {
-            if (e.target === this) closeLogoutModal();
-        });
+        function removeFromTray(id) {
+            tray.delete(Number(id));
+            renderTray();
+        }
 
-        // Toast
-        function showToast(message, type = 'success') {
-            const container = document.getElementById('toastContainer');
-            const toast = document.createElement('div');
-            toast.className = 'toast toast-' + type;
-            toast.textContent = message;
-            container.appendChild(toast);
-            setTimeout(() => toast.remove(), 3000);
+        function clearTray() {
+            tray.clear();
+            document.getElementById('trayDanzaId').value = '';
+            renderTray();
+        }
+
+        function renderTray() {
+            const list = document.getElementById('trayList');
+            const hidden = document.getElementById('trayHiddenInputs');
+            const badge = document.getElementById('trayCountBadge');
+            badge.textContent = tray.size + (tray.size === 1 ? ' prenda' : ' prendas');
+
+            if (tray.size === 0) {
+                list.innerHTML = '<div class="empty-state"><p>Agrega prendas desde "Pedir por Baile" o desde el catálogo.</p></div>';
+                hidden.innerHTML = '';
+                return;
+            }
+
+            let listHtml = '';
+            let hiddenHtml = '';
+            tray.forEach(function (item) {
+                listHtml += '<div class="tray-item">'
+                    + '<div class="tray-item-meta"><strong>' + escapeHtml(item.nombre) + '</strong>'
+                    + (item.meta ? '<small>' + escapeHtml(item.meta) + '</small>' : '')
+                    + '</div>'
+                    + '<button type="button" class="tray-remove" onclick="removeFromTray(' + item.id + ')" aria-label="Quitar">&times;</button>'
+                    + '</div>';
+                hiddenHtml += '<input type="hidden" name="vestuario_ids[]" value="' + item.id + '">';
+            });
+            list.innerHTML = listHtml;
+            hidden.innerHTML = hiddenHtml;
+        }
+
+        function filterCatalog() {
+            const q = (document.getElementById('catalogSearch').value || '').trim().toLowerCase();
+            const g = document.getElementById('catalogGenero').value;
+            const t = document.getElementById('catalogTipo').value;
+            document.querySelectorAll('#catalogGrid .garment-card').forEach(function (card) {
+                const matchQ = !q || (card.getAttribute('data-search') || '').indexOf(q) !== -1;
+                const matchG = !g || card.getAttribute('data-genero') === g;
+                const matchT = !t || card.getAttribute('data-tipo') === t;
+                card.style.display = (matchQ && matchG && matchT) ? '' : 'none';
+            });
+        }
+
+        function validateTraySubmit() {
+            if (tray.size === 0) {
+                window.showToast('Tu bandeja está vacía. Agrega al menos una prenda.', 'warning');
+                return false;
+            }
+            if (!document.getElementById('funcionSelect').value) {
+                window.showToast('Selecciona una función antes de enviar.', 'warning');
+                return false;
+            }
+            return true;
         }
     </script>
+    <script src="js/wardrobe.js"></script>
 </body>
 </html>

@@ -1,0 +1,23 @@
+# Version control
+.git
+.gitignore
+
+# Environment secrets (keep template only)
+.env
+.env.*
+!.env.example
+
+# Database backups and temporary artifacts
+mysql/*_backup*.sql
+cookies.txt
+*.log
+
+# OS and IDE files
+.DS_Store
+Thumbs.db
+.vscode
+.idea
+
+# Compose files (not needed inside app image)
+docker-compose.yml
+docker-compose.prod.yml

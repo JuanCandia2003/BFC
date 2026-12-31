@@ -1,0 +1,25 @@
+# Deshabilitar listado de directorios
+Options -Indexes
+
+# Denegar acceso a dotfiles (.env, .git, .htaccess, etc.)
+<FilesMatch "^\.">
+    Require all denied
+</FilesMatch>
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Bloquear dotfiles en cualquier nivel
+    RewriteRule (^|/)\. - [F,L]
+
+    # Bloquear ejecución de scripts PHP dentro de uploads/
+    RewriteRule ^uploads/.*\.php$ - [F,L,NC]
+    RewriteRule ^uploads/.*\.(php[0-9]?|phtml|phar)$ - [F,L,NC]
+</IfModule>
+
+# Cabeceras básicas de seguridad HTTP
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "SAMEORIGIN"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>

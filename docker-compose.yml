@@ -1,14 +1,21 @@
-version: '3.8'
-
 services:
   web:
-    image: php:8.2-apache
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
     ports:
       - "8080:80"
     volumes:
       - ./:/var/www/html/
-      - ./docker/apache-config.conf:/etc/apache2/sites-available/000-default.conf
-    command: bash -c "docker-php-ext-install mysqli pdo_mysql && docker-php-ext-enable mysqli pdo_mysql && a2enmod rewrite && apache2-foreground"
+      - ./docker/apache-config.conf:/etc/apache2/sites-available/000-default.conf:ro
+    env_file:
+      - .env
+    environment:
+      DB_HOST: ${DB_HOST:-db}
+      DB_NAME: ${MYSQL_DATABASE:-BFC}
+      DB_USER: ${MYSQL_USER:-usuario}
+      DB_PASS: ${MYSQL_PASSWORD:-password}
+      DB_CHARSET: ${DB_CHARSET:-utf8mb4}
     depends_on:
       - db
 
@@ -17,21 +24,24 @@ services:
     ports:
       - "3307:3306"
     environment:
-      - MYSQL_ROOT_PASSWORD=root
-      - MYSQL_DATABASE=BFC
-      - MYSQL_USER=usuario
-      - MYSQL_PASSWORD=password
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-BFC}
+      MYSQL_USER: ${MYSQL_USER:-usuario}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-password}
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
     volumes:
       - db_data:/var/lib/mysql
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./database/seed_teatro_acha.sql:/docker-entrypoint-initdb.d/02_seed_teatro_acha.sql:ro
 
   phpmyadmin:
     image: phpmyadmin/phpmyadmin
     ports:
       - "8081:80"
     environment:
-      - PMA_HOST=db
-      - PMA_USER=root
-      - PMA_PASSWORD=root
+      PMA_HOST: db
+      PMA_USER: root
+      PMA_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
     depends_on:
       - db
 
