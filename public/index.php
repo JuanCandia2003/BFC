@@ -131,12 +131,12 @@ $giras = [
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="<?= $esc($csrfToken) ?>">
     <title>Ballet Folclórico de Cochabamba — BFC</title>
-    <meta name="description" content="Ballet Folclórico de Cochabamba (BFC): funciones en el Teatro José María Achá, reserva de entradas en línea, repertorio boliviano, contrataciones y audiciones.">
+    <meta name="description" content="Ballet Folclórico de Cochabamba (BFC): fundado en 1973, más de 50 años preservando las danzas tradicionales de Bolivia. Premios internacionales, miembro oficial CIOFF/UNESCO, taquilla Teatro José María Achá, contrataciones y audiciones.">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/tokens.css">
-    <link rel="stylesheet" href="css/public.css">
+    <link rel="stylesheet" href="css/tokens.css?v=2.1">
+    <link rel="stylesheet" href="css/public.css?v=2.1">
 </head>
 <body>
     <!-- Fixed Editorial Navbar -->
@@ -153,7 +153,7 @@ $giras = [
             <nav class="desktop-nav" aria-label="Navegación principal">
                 <a href="#inicio" class="nav-link">Inicio</a>
                 <a href="#cartelera" class="nav-link">Cartelera</a>
-                <a href="#repertorio" class="nav-link">Repertorio</a>
+                <a href="#trayectoria" class="nav-link">Trayectoria</a>
                 <a href="#historia" class="nav-link">Historia</a>
                 <a href="#servicios" class="nav-link">Servicios</a>
                 <a href="#contacto" class="nav-link">Contacto</a>
@@ -180,7 +180,7 @@ $giras = [
             <nav class="drawer-links" aria-label="Navegación móvil">
                 <a href="#inicio">Inicio <span>›</span></a>
                 <a href="#cartelera">Cartelera <span>›</span></a>
-                <a href="#repertorio">Repertorio <span>›</span></a>
+                <a href="#trayectoria">Trayectoria <span>›</span></a>
                 <a href="#historia">Historia <span>›</span></a>
                 <a href="#servicios">Servicios <span>›</span></a>
                 <a href="#contacto">Contacto <span>›</span></a>
@@ -205,24 +205,25 @@ $giras = [
             <div class="container">
                 <div class="hero-grid">
                     <div>
-                        <span class="eyebrow">Patrimonio · Escena · Tradición</span>
+                        <span class="eyebrow">Desde 1973 · Patrimonio · Escena · Tradición</span>
                         <h1 class="hero-title">Ballet Folclórico <em>de Cochabamba</em></h1>
                         <p class="hero-lead">
-                            Preservamos y elevamos las danzas tradicionales de Bolivia con rigor artístico,
-                            vestuario auténtico y puestas en escena contemporáneas desde el corazón de los valles.
+                            Más de cinco décadas de actividad ininterrumpida en el folclore tradicional y elaborado de Bolivia.
+                            Embajadores de nuestra cultura en América, Europa y Asia, galardonados con la Medalla de Oro en Dijon
+                            y miembros oficiales de CIOFF · UNESCO.
                         </p>
                         <div class="hero-ctas">
                             <a href="taquilla.php" class="btn btn-primary">Reservar Entradas</a>
-                            <button type="button" class="btn btn-outline-light" data-wa-modal="contratacion">Contratar al Ballet</button>
+                            <a href="#trayectoria" class="btn btn-outline-light">Conoce Nuestra Trayectoria</a>
                         </div>
                         <div class="hero-stats">
                             <div>
-                                <span class="hero-stat-num">1973</span>
-                                <span class="hero-stat-label">Fundado en Cochabamba</span>
+                                <span class="hero-stat-num">50+</span>
+                                <span class="hero-stat-label">Años de trayectoria · desde 1973</span>
                             </div>
                             <div>
-                                <span class="hero-stat-num"><?= count($danzas) ?>+</span>
-                                <span class="hero-stat-label">Danzas en repertorio</span>
+                                <span class="hero-stat-num">13+</span>
+                                <span class="hero-stat-label">Países en 3 continentes</span>
                             </div>
                             <div>
                                 <span class="hero-stat-num">CIOFF</span>
@@ -338,33 +339,117 @@ $giras = [
             </div>
         </section>
 
-        <!-- Repertorio Boliviano (Dynamic from danzas table) -->
-        <section id="repertorio" class="editorial-section section-obsidian">
+        <!-- Trayectoria, Premios y Proyección Internacional (CV Oficial 1973–Actualidad) -->
+        <section id="trayectoria" class="editorial-section section-obsidian">
             <div class="container">
                 <div class="section-header">
-                    <span class="section-kicker">Identidad en Movimiento</span>
-                    <h2 class="section-title">Repertorio Boliviano</h2>
-                    <p class="section-subtitle">Un recorrido escénico por el altiplano, los valles y el oriente de Bolivia, acompañado de vestuario tradicional confeccionado con fidelidad.</p>
+                    <span class="section-kicker">Más de 50 Años de Historia · 1973 – <?= date('Y') ?></span>
+                    <h2 class="section-title">Premios, Distinciones y Proyección Mundial</h2>
+                    <p class="section-subtitle">
+                        Medio siglo representando a Bolivia en los principales festivales de América, Europa y Asia,
+                        avalado por reconocimientos históricos y membresías internacionales.
+                    </p>
                 </div>
 
-                <div class="repertorio-grid">
-                    <?php foreach ($danzas as $idx => $danza): ?>
-                        <article class="dance-card">
-                            <svg class="dance-motif" viewBox="0 0 100 100" fill="none" aria-hidden="true">
-                                <path d="M50 8L92 50L50 92L8 50L50 8Z" stroke="currentColor" stroke-width="2"/>
-                                <path d="M50 24L76 50L50 76L24 50L50 24Z" stroke="currentColor" stroke-width="1.5"/>
-                                <circle cx="50" cy="50" r="6" fill="currentColor"/>
-                            </svg>
-                            <span class="dance-index"><?= str_pad((string) ($idx + 1), 2, '0', STR_PAD_LEFT) ?></span>
-                            <h3 class="dance-name"><?= $esc($danza['nombre']) ?></h3>
-                            <?php if (!empty($danza['region'])): ?>
-                                <span class="dance-region"><?= $esc($danza['region']) ?></span>
-                            <?php endif; ?>
-                            <p class="dance-desc">
-                                <?= $esc($danza['descripcion'] ?: 'Cuadro coreográfico tradicional interpretado por el elenco oficial del Ballet Folclórico de Cochabamba.') ?>
-                            </p>
-                        </article>
-                    <?php endforeach; ?>
+                <!-- 4 Galardones y Membresías Oficiales -->
+                <div class="repertorio-grid honors-grid">
+                    <article class="dance-card honor-card">
+                        <svg class="dance-motif" viewBox="0 0 100 100" fill="none" aria-hidden="true">
+                            <path d="M50 8L92 50L50 92L8 50L50 8Z" stroke="currentColor" stroke-width="2"/>
+                            <circle cx="50" cy="50" r="10" stroke="currentColor" stroke-width="1.5"/>
+                        </svg>
+                        <span class="dance-index">1984 · Primer Premio</span>
+                        <h3 class="dance-name">Medalla de Oro en Dijon</h3>
+                        <span class="dance-region">Francia · Folclore Tradicional</span>
+                        <p class="dance-desc">
+                            Tras una gira de tres meses por Francia (Romans, Montguyon, Lavandou y Confolens),
+                            Bolivia se convirtió en el primer país latinoamericano en conquistar este galardón entre más de 40 naciones.
+                        </p>
+                    </article>
+
+                    <article class="dance-card honor-card">
+                        <svg class="dance-motif" viewBox="0 0 100 100" fill="none" aria-hidden="true">
+                            <path d="M50 8L92 50L50 92L8 50L50 8Z" stroke="currentColor" stroke-width="2"/>
+                            <circle cx="50" cy="50" r="10" stroke="currentColor" stroke-width="1.5"/>
+                        </svg>
+                        <span class="dance-index">1986 · Primer Premio</span>
+                        <h3 class="dance-name">Bandeja de Plata en Salta</h3>
+                        <span class="dance-region">Argentina · Gran Teatro de Córdoba</span>
+                        <p class="dance-desc">
+                            Primer Premio Bandeja de Plata en el Festival Internacional de Salta,
+                            acompañado de destacadas presentaciones en el Gran Teatro de Córdoba, Argentina.
+                        </p>
+                    </article>
+
+                    <article class="dance-card honor-card">
+                        <svg class="dance-motif" viewBox="0 0 100 100" fill="none" aria-hidden="true">
+                            <path d="M50 8L92 50L50 92L8 50L50 8Z" stroke="currentColor" stroke-width="2"/>
+                            <circle cx="50" cy="50" r="10" stroke="currentColor" stroke-width="1.5"/>
+                        </svg>
+                        <span class="dance-index">1997 / 2017 · Membresía</span>
+                        <h3 class="dance-name">Miembro Oficial CIOFF · UNESCO</h3>
+                        <span class="dance-region">Reconocimiento Internacional</span>
+                        <p class="dance-desc">
+                            En 1997, el Director Mario Leyes Méndez logró el ingreso de Bolivia como Miembro Activo de C.I.O.F.F.;
+                            en 2017, el grupo fue acreditado oficialmente como miembro vinculado a la UNESCO.
+                        </p>
+                    </article>
+
+                    <article class="dance-card honor-card">
+                        <svg class="dance-motif" viewBox="0 0 100 100" fill="none" aria-hidden="true">
+                            <path d="M50 8L92 50L50 92L8 50L50 8Z" stroke="currentColor" stroke-width="2"/>
+                            <circle cx="50" cy="50" r="10" stroke="currentColor" stroke-width="1.5"/>
+                        </svg>
+                        <span class="dance-index">1998 – 2019 · Condecoraciones</span>
+                        <h3 class="dance-name">Distinciones Nacionales</h3>
+                        <span class="dance-region">Bolivia · Trayectoria Institucional</span>
+                        <p class="dance-desc">
+                            Bodas de Plata (Prefectura y H. Alcaldía), Sociedad Filarmónica de Cochabamba,
+                            Sociedad Pro-Arte de La Paz y ganadores de “Intervenciones Urbanas” con la obra “Por Ellas” (Santa Cruz, 2019).
+                        </p>
+                    </article>
+                </div>
+
+                <!-- Presencia en 3 Continentes -->
+                <div class="continents-wrap">
+                    <div class="continents-head">
+                        <span class="section-kicker">Mapa de Escenarios · Sin Fronteras</span>
+                        <h3 class="continents-title">Presencia en América, Europa y Asia</h3>
+                    </div>
+                    <div class="continents-grid">
+                        <div class="continent-card">
+                            <span class="continent-name">América</span>
+                            <ul class="continent-list">
+                                <li><strong>Bolivia:</strong> principales ciudades y provincias (Cochabamba, Sucre, La Paz, El Alto, Tiwanaku, Villa Tunari, Santa Cruz)</li>
+                                <li><strong>Brasil:</strong> Barretos (3 veces), Praia Branca, Santos, São Paulo y Passo Fundo</li>
+                                <li><strong>Argentina:</strong> Salta, Córdoba y Coronda</li>
+                                <li><strong>Chile:</strong> Arica (“Festiandina”)</li>
+                                <li><strong>Estados Unidos:</strong> Waynesville, Raleigh, Asheville, Miami y Washington D.C.</li>
+                                <li><strong>Martinica (Caribe):</strong> Fort de France</li>
+                                <li><strong>Perú:</strong> Cusco y Chepén</li>
+                                <li><strong>Ecuador:</strong> Ambato y Quito</li>
+                                <li><strong>México:</strong> Ciudad de México (“Tierra del Sol”)</li>
+                            </ul>
+                        </div>
+                        <div class="continent-card">
+                            <span class="continent-name">Europa</span>
+                            <ul class="continent-list">
+                                <li><strong>Francia:</strong> Dijon (Medalla de Oro y 50.° aniversario), Romans, Montguyon, Lavandou, Confolens, Gannat, Angers, Alençon y París</li>
+                                <li><strong>España (4 giras):</strong> Madrid, Barcelona, Segovia, Burgos, Mallorca, Islas Canarias, Oviedo, Viveiro, La Coruña, Badajoz, Jaén, Ciudad Real, Cádiz, Dos Hermanas, Huelva, Portugalete, Orense, Cieza, Ronda, Zaragoza, Villa Blanca y Expo Sevilla</li>
+                                <li><strong>Italia:</strong> Maiori, Minori, Amalfi, Vietri sul Mare, Cetara, Positano, Agerola, Vicenza y Medesano</li>
+                                <li><strong>Suiza:</strong> Festival de Martigny</li>
+                            </ul>
+                        </div>
+                        <div class="continent-card">
+                            <span class="continent-name">Asia &amp; Ciclos Clave</span>
+                            <ul class="continent-list">
+                                <li><strong>Taiwán / China:</strong> Festival de Miao Lin (primera gira asiática, 2001)</li>
+                                <li><strong>PRODANZA:</strong> participación anual ininterrumpida desde 2003 por el Día Internacional de la Danza</li>
+                                <li><strong>CIOFF Bolivia:</strong> I Festival Nacional (2018) y Festivales Nacionales 2019 y 2020</li>
+                                <li><strong>Eventos de Estado:</strong> Gala de la VI Reunión de Presidentes de Parlamentos Iberoamericanos (Sucre, 1988)</li>
+                            </ul>
+                        </div>
+                    </div>
                 </div>
             </div>
         </section>
@@ -541,7 +626,7 @@ $giras = [
             <nav class="footer-links" aria-label="Enlaces del pie de página">
                 <a href="#inicio">Inicio</a>
                 <a href="#cartelera">Cartelera</a>
-                <a href="#repertorio">Repertorio</a>
+                <a href="#trayectoria">Trayectoria</a>
                 <a href="#historia">Historia</a>
                 <a href="#servicios">Servicios</a>
                 <a href="taquilla.php">Taquilla</a>

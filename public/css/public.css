@@ -1861,3 +1861,75 @@ textarea {
         padding: 14px 16px;
     }
 }
+
+
+/* ---------- Trayectoria, Galardones y Presencia Mundial (CV Oficial) ---------- */
+.honors-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.honor-card {
+    border-color: rgba(201, 162, 77, 0.25);
+}
+
+.continents-wrap {
+    margin-top: 56px;
+    padding-top: 48px;
+    border-top: 1px solid rgba(250, 248, 245, 0.14);
+}
+
+.continents-head {
+    text-align: center;
+    margin-bottom: 32px;
+}
+
+.continents-title {
+    font-family: var(--bfc-font-heading);
+    font-size: clamp(1.5rem, 3vw, 2.2rem);
+    font-weight: 700;
+    color: #FFFFFF;
+}
+
+.continents-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 22px;
+}
+
+.continent-card {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(250, 248, 245, 0.14);
+    border-top: 3px solid var(--bfc-gold);
+    border-radius: 16px;
+    padding: 26px 24px;
+}
+
+.continent-name {
+    display: block;
+    font-family: var(--bfc-font-heading);
+    font-size: 1.35rem;
+    font-weight: 700;
+    color: var(--bfc-gold);
+    margin-bottom: 14px;
+}
+
+.continent-list {
+    list-style: none;
+    display: grid;
+    gap: 10px;
+    font-size: 0.9rem;
+    line-height: 1.55;
+    color: rgba(250, 248, 245, 0.8);
+}
+
+.continent-list strong {
+    color: #FFFFFF;
+    font-weight: 600;
+}
+
+@media (max-width: 960px) {
+    .honors-grid,
+    .continents-grid {
+        grid-template-columns: 1fr;
+    }
+}

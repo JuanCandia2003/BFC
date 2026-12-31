@@ -86,7 +86,7 @@ class AiAssistantService
                 'source' => 'local',
                 'intent' => 'repertorio_detalle',
                 'actions' => [
-                    ['label' => 'Ver Repertorio', 'type' => 'anchor', 'href' => '#repertorio'],
+                    ['label' => 'Ver Trayectoria', 'type' => 'anchor', 'href' => '#trayectoria'],
                     ['label' => 'Contratar al Ballet', 'type' => 'modal', 'modal' => 'contratacion'],
                 ],
             ];
@@ -208,7 +208,7 @@ class AiAssistantService
                 'intent' => 'historia',
                 'actions' => [
                     ['label' => 'Leer Historia', 'type' => 'anchor', 'href' => '#historia'],
-                    ['label' => 'Ver Repertorio', 'type' => 'anchor', 'href' => '#repertorio'],
+                    ['label' => 'Premios y Giras', 'type' => 'anchor', 'href' => '#trayectoria'],
                 ],
             ],
             'contacto' => [
@@ -328,7 +328,7 @@ class AiAssistantService
                 'source' => 'local',
                 'intent' => 'repertorio',
                 'actions' => [
-                    ['label' => 'Ver Repertorio', 'type' => 'anchor', 'href' => '#repertorio'],
+                    ['label' => 'Ver Trayectoria', 'type' => 'anchor', 'href' => '#trayectoria'],
                 ],
             ];
         }
@@ -345,7 +345,7 @@ class AiAssistantService
             'source' => 'local',
             'intent' => 'repertorio',
             'actions' => [
-                ['label' => 'Explorar Repertorio', 'type' => 'anchor', 'href' => '#repertorio'],
+                ['label' => 'Ver Trayectoria', 'type' => 'anchor', 'href' => '#trayectoria'],
                 ['label' => 'Contratar al Ballet', 'type' => 'modal', 'modal' => 'contratacion'],
             ],
         ];
