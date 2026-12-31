@@ -20,6 +20,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         opcache \
     && php -r 'foreach (["pdo","pdo_mysql","mysqli","mbstring","intl","fileinfo","gd","Zend OPcache"] as $ext) { if (!extension_loaded($ext)) { fwrite(STDERR, "Missing extension: $ext\n"); exit(1); } }' \
     && a2enmod rewrite headers \
+    && rm -f /etc/apache2/mods-enabled/mpm_event.* /etc/apache2/mods-enabled/mpm_worker.* \
+    && a2enmod mpm_prefork \
     && rm -rf /var/lib/apt/lists/*
 
 # Apache and PHP production configuration
@@ -38,3 +40,5 @@ RUN mkdir -p /var/www/html/public/uploads \
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD curl -fsS http://localhost/health.php || exit 1
+
+CMD ["bash", "-c", "rm -f /etc/apache2/mods-enabled/mpm_event.* /etc/apache2/mods-enabled/mpm_worker.* && a2enmod mpm_prefork >/dev/null 2>&1 || true; exec apache2-foreground"]
